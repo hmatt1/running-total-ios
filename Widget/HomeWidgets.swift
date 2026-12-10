@@ -19,7 +19,7 @@ struct SmallCounterWidget: Widget {
         }
         .configurationDisplayName("Counter")
         .description("Shows a counter's total, optional target, and one-tap logging buttons.")
-        .supportedFamilies([.systemSmall, .systemMedium, .systemLarge, .systemExtraLarge])
+        .supportedFamilies([.systemSmall, .systemMedium, .systemLarge, .systemExtraLarge, .systemExtraLargePortrait])
     }
 }
 
@@ -229,7 +229,7 @@ struct MultiCounterGridWidget: Widget {
         }
         .configurationDisplayName("Counters Grid")
         .description("Displays up to four counters at a glance with optional targets.")
-        .supportedFamilies([.systemMedium, .systemLarge, .systemExtraLarge])
+        .supportedFamilies([.systemMedium, .systemLarge, .systemExtraLarge, .systemExtraLargePortrait])
     }
 }
 
@@ -239,7 +239,7 @@ struct MultiCounterGridWidgetView: View {
     let counters: [CounterWidgetSnapshot]
 
     private var isLargeOrBigger: Bool {
-        family == .systemLarge || family == .systemExtraLarge
+        family == .systemLarge || family == .systemExtraLarge || family == .systemExtraLargePortrait
     }
 
     private var columns: [GridItem] {
