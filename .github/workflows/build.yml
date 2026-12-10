@@ -33,7 +33,10 @@ jobs:
 
       - name: Run Unit Tests
         run: |
-          SIM_NAME=$(xcrun simctl list devices available | grep -oE 'iPhone[^(]+' | tail -1 | sed -E 's/[[:space:]]+$//')
+          SIM_NAME=$(xcrun simctl list devices available | grep -oE 'iPhone [0-9][^(]*' | grep -v 'Duo' | tail -1 | sed -E 's/[[:space:]]+$//')
+          if [ -z "$SIM_NAME" ]; then
+            SIM_NAME=$(xcrun simctl list devices available | grep -oE 'iPhone[^(]+' | grep -v 'Duo' | tail -1 | sed -E 's/[[:space:]]+$//')
+          fi
           if [ -z "$SIM_NAME" ]; then
             echo "No available iPhone simulator found:"
             xcrun simctl list devices available
