@@ -14,11 +14,14 @@ struct PrimaryEntryView: View {
     )
     private var activeCounters: [Counter]
 
+    @Query(filter: #Predicate<LedgerEntry> { !$0.isSoftDeleted })
+    private var allActiveEntries: [LedgerEntry]
+
     @Binding var requestedCounterID: UUID?
 
     @State private var selectedCounterID: UUID?
     @State private var referenceDate: Date = Date()
-    @State private var storeRefreshToken: Int = 0
+    @State private var cachedEntries: [EntryValue] = []
     @State private var keypad = KeypadEngine(allowsDecimal: true)
     @State private var selectedDate: Date = Date()
     @State private var isCustomDate: Bool = false
@@ -79,6 +82,13 @@ struct PrimaryEntryView: View {
                 requestedCounterID = nil
             }
         }
+        .onReceive(NotificationCenter.default.publisher(for: DeepLink.counterNavigationNotification)) { notification in
+            if let id = notification.object as? UUID {
+                AppPreferences.pendingDeepLinkCounterID = nil
+                dismissAllSheets()
+                switchToCounterID(id)
+            }
+        }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {
                 let now = Date()
@@ -86,10 +96,13 @@ struct PrimaryEntryView: View {
                 if !isCustomDate {
                     selectedDate = now
                 }
-                storeRefreshToken &+= 1
                 _ = RunningTotalStore.pruneDuplicateEmptyDefaultCounters(in: modelContext)
                 consumePendingDeepLink()
+                reloadCachedEntries()
             }
+        }
+        .onChange(of: allActiveEntries.map(\.updatedAt)) { _, _ in
+            reloadCachedEntries()
         }
         .onChange(of: activeCounters.map(\.id)) { _, ids in
             if activeCounters.isEmpty {
@@ -102,10 +115,11 @@ struct PrimaryEntryView: View {
                     selectCounter(first)
                 } else if let current = activeCounter {
                     keypad.configure(allowsDecimal: current.decimalPrecision.allowsDecimalInput)
+                    reloadCachedEntries(for: current.id)
                 }
             }
         }
-        .sheet(isPresented: $isShowingSwitcher) {
+        .sheet(isPresented: $isShowingSwitcher, onDismiss: { reloadCachedEntries() }) {
             CounterSwitcherSheet(
                 selectedCounterID: Binding(
                     get: { activeCounter?.id },
@@ -115,12 +129,12 @@ struct PrimaryEntryView: View {
                 )
             )
         }
-        .sheet(isPresented: $isShowingHistory, onDismiss: { storeRefreshToken &+= 1 }) {
+        .sheet(isPresented: $isShowingHistory, onDismiss: { reloadCachedEntries() }) {
             if let counter = activeCounter {
                 HistoryLedgerView(counter: counter)
             }
         }
-        .sheet(isPresented: $isShowingCounterSettings, onDismiss: { storeRefreshToken &+= 1 }) {
+        .sheet(isPresented: $isShowingCounterSettings, onDismiss: { reloadCachedEntries() }) {
             if let counter = activeCounter {
                 CounterSettingsSheet(mode: .edit(counter))
             }
@@ -133,13 +147,10 @@ struct PrimaryEntryView: View {
 
     @ViewBuilder
     private func canvas(for counter: Counter) -> some View {
-        let _ = storeRefreshToken
         let accent = counter.accentColor.tint(for: colorScheme)
         let wash = counter.accentColor.backgroundWash(for: colorScheme)
-        let liveEntries = RunningTotalStore.fetchActiveEntries(for: counter.id, in: modelContext)
-            .map(EntryValue.init)
         let currentTotal = LedgerCalculator.currentTotal(
-            entries: liveEntries,
+            entries: cachedEntries,
             cadence: counter.resetCadence,
             weeklyStartDay: counter.weeklyStartDay,
             monthlyStartDay: counter.monthlyStartDay,
@@ -182,23 +193,27 @@ struct PrimaryEntryView: View {
 
                     if isEditingNote {
                         noteEditorBar(accent: accent)
+                            .frame(maxWidth: 520)
                     }
 
                     microToolbar(accent: accent)
+                        .frame(maxWidth: 520)
 
                     if !isEditingNote {
                         keypadSection(for: counter, accent: accent)
+                            .frame(maxWidth: 520)
                     }
                 }
             }
         }
-        .overlay(alignment: .bottom) {
+        .overlay(alignment: .top) {
             if let toast = undoToast, !isEditingNote {
                 UndoToastView(toast: toast, accentColor: accent) {
                     undoEntry(toast.entryID)
                 }
-                .padding(.bottom, 16)
-                .transition(.move(edge: .bottom).combined(with: .opacity))
+                .frame(maxWidth: 420)
+                .padding(.top, 56)
+                .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
             }
         }
         .animation(reduceMotion ? .easeInOut(duration: 0.2) : .spring(response: 0.32, dampingFraction: 0.85), value: undoToast)
@@ -373,7 +388,20 @@ struct PrimaryEntryView: View {
                     monthlyStartDay: counter.monthlyStartDay,
                     asOf: referenceDate
                 )
-                if showCurrentPreview, let preview = keypad.previewTotal(from: currentTotal) {
+                if showCurrentPreview, let delta = keypad.parsedSignedDecimal, delta != 0 {
+                    let preview: Decimal
+                    if isCustomDate {
+                        let candidate = EntryValue(id: UUID(), amount: delta, timestamp: entryDate, note: "")
+                        preview = LedgerCalculator.currentTotal(
+                            entries: cachedEntries + [candidate],
+                            cadence: counter.resetCadence,
+                            weeklyStartDay: counter.weeklyStartDay,
+                            monthlyStartDay: counter.monthlyStartDay,
+                            asOf: referenceDate
+                        )
+                    } else {
+                        preview = currentTotal + delta
+                    }
                     let previewString = DecimalFormatting.formatTotal(
                         preview,
                         precision: counter.decimalPrecision,
@@ -576,7 +604,7 @@ struct PrimaryEntryView: View {
                 in: modelContext
             )
             Haptics.submissionSuccess()
-            storeRefreshToken &+= 1
+            reloadCachedEntries(for: counter.id)
             keypad.clear()
             draftNote = ""
             selectedDate = Date()
@@ -641,7 +669,7 @@ struct PrimaryEntryView: View {
         let descriptor = FetchDescriptor<LedgerEntry>(predicate: #Predicate { $0.id == entryID })
         if let entry = (try? modelContext.fetch(descriptor))?.first {
             RunningTotalStore.softDeleteEntry(entry, in: modelContext)
-            storeRefreshToken &+= 1
+            reloadCachedEntries()
             Haptics.undoAction()
         }
     }
@@ -694,6 +722,16 @@ struct PrimaryEntryView: View {
         selectedDate = Date()
         isCustomDate = false
         dismissUndoToastImmediately()
+        reloadCachedEntries(for: counter.id)
+    }
+
+    private func reloadCachedEntries(for counterID: UUID? = nil) {
+        guard let id = counterID ?? activeCounter?.id else {
+            cachedEntries = []
+            return
+        }
+        cachedEntries = RunningTotalStore.fetchActiveEntries(for: id, in: modelContext)
+            .map(EntryValue.init)
     }
 }
 

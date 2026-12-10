@@ -21,6 +21,15 @@ public struct RunningTotalShortcuts: AppShortcutsProvider {
             systemImageName: "sum"
         )
         AppShortcut(
+            intent: SetTotalIntent(),
+            phrases: [
+                "Set \(\.$counter) in \(.applicationName)",
+                "Set \(\.$counter) total in \(.applicationName)"
+            ],
+            shortTitle: "Set Total",
+            systemImageName: "equal.circle"
+        )
+        AppShortcut(
             intent: OpenTotalIntent(),
             phrases: [
                 "Open \(\.$counter) in \(.applicationName)"

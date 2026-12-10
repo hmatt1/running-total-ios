@@ -2,6 +2,7 @@ import Foundation
 
 public enum DeepLink {
     public static let scheme = "myrunningtotal"
+    public static let counterNavigationNotification = Notification.Name("com.hmatt1.myrunningtotal.counterNavigation")
 
     public static func counterURL(_ id: UUID) -> URL {
         URL(string: "\(scheme)://counter/\(id.uuidString)")!

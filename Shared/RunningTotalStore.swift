@@ -226,6 +226,50 @@ public enum RunningTotalStore {
         return entry
     }
 
+    @discardableResult
+    public static func setTotal(
+        for counter: Counter,
+        to value: Decimal,
+        timestamp: Date = Date(),
+        note: String = "",
+        in context: ModelContext,
+        calendar: Calendar = .current
+    ) throws -> LedgerEntry {
+        guard !value.isNaN else {
+            throw RunningTotalStoreError.zeroAmount
+        }
+        if LedgerCalculator.wouldViolateNonNegative(
+            entries: counter.activeEntries.map(EntryValue.init),
+            adding: value,
+            at: timestamp,
+            kind: .set,
+            allowNegativeTotals: counter.allowNegativeTotals,
+            cadence: counter.resetCadence,
+            weeklyStartDay: counter.weeklyStartDay,
+            monthlyStartDay: counter.monthlyStartDay,
+            calendar: calendar
+        ) {
+            throw RunningTotalStoreError.negativeTotalBlocked
+        }
+
+        let entry = LedgerEntry(
+            amount: value,
+            timestamp: timestamp,
+            note: note,
+            kind: .set,
+            counter: counter
+        )
+        context.insert(entry)
+        if counter.entries == nil {
+            counter.entries = [entry]
+        } else if !(counter.entries?.contains(where: { $0.id == entry.id }) ?? false) {
+            counter.entries?.append(entry)
+        }
+        try context.save()
+        reloadWidgets()
+        return entry
+    }
+
     public static func softDeleteEntry(_ entry: LedgerEntry, in context: ModelContext) {
         entry.isSoftDeleted = true
         entry.deletedAt = Date()

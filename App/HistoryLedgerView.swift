@@ -5,6 +5,7 @@ struct HistoryLedgerView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     let counter: Counter
 
@@ -96,7 +97,7 @@ struct HistoryLedgerView: View {
                         undoDelete(toast.entryID)
                     }
                     .padding(.bottom, 16)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                    .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
                 }
             }
             .animation(.easeInOut(duration: 0.2), value: undoToast)
@@ -110,18 +111,33 @@ struct HistoryLedgerView: View {
     }
 
     private func ledgerRow(_ row: LedgerRowSnapshot) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 12) {
+        let valueText: String
+        if row.kind == .set {
+            let formatted = DecimalFormatting.formatTotal(
+                row.amount,
+                precision: counter.decimalPrecision,
+                unitLabel: counter.unitLabel,
+                unitPosition: counter.unitPosition
+            )
+            valueText = "= \(formatted)"
+        } else {
+            valueText = DecimalFormatting.formatSigned(
+                row.amount,
+                precision: counter.decimalPrecision,
+                unitLabel: counter.unitLabel,
+                unitPosition: counter.unitPosition
+            )
+        }
+
+        return HStack(alignment: .firstTextBaseline, spacing: 12) {
             VStack(alignment: .leading, spacing: 3) {
-                Text(
-                    DecimalFormatting.formatSigned(
-                        row.amount,
-                        precision: counter.decimalPrecision,
-                        unitLabel: counter.unitLabel,
-                        unitPosition: counter.unitPosition
+                Text(valueText)
+                    .font(.system(.body, design: .monospaced).weight(.semibold))
+                    .foregroundStyle(
+                        row.kind == .set
+                            ? counter.accentColor.tint(for: colorScheme)
+                            : (row.amount < 0 ? Color.secondary : Color.primary)
                     )
-                )
-                .font(.system(.body, design: .monospaced).weight(.semibold))
-                .foregroundStyle(row.amount < 0 ? Color.secondary : Color.primary)
 
                 if !row.note.isEmpty {
                     Text(row.note)
@@ -137,16 +153,16 @@ struct HistoryLedgerView: View {
 
             Spacer()
 
-            Text(
-                DecimalFormatting.formatTotal(
-                    row.runningTotal,
-                    precision: counter.decimalPrecision,
-                    unitLabel: counter.unitLabel,
-                    unitPosition: counter.unitPosition
-                )
+            let runningTotalText = DecimalFormatting.formatTotal(
+                row.runningTotal,
+                precision: counter.decimalPrecision,
+                unitLabel: counter.unitLabel,
+                unitPosition: counter.unitPosition
             )
-            .font(.system(.subheadline, design: .monospaced))
-            .foregroundStyle(.secondary)
+            Text(runningTotalText)
+                .font(.system(.subheadline, design: .monospaced))
+                .foregroundStyle(.secondary)
+                .accessibilityLabel("Running total \(runningTotalText)")
         }
         .padding(.vertical, 2)
     }
@@ -158,12 +174,22 @@ struct HistoryLedgerView: View {
         Haptics.undoAction()
 
         undoDismissTask?.cancel()
-        let formatted = DecimalFormatting.formatSigned(
-            row.amount,
-            precision: counter.decimalPrecision,
-            unitLabel: counter.unitLabel,
-            unitPosition: counter.unitPosition
-        )
+        let formatted: String
+        if row.kind == .set {
+            formatted = "= " + DecimalFormatting.formatTotal(
+                row.amount,
+                precision: counter.decimalPrecision,
+                unitLabel: counter.unitLabel,
+                unitPosition: counter.unitPosition
+            )
+        } else {
+            formatted = DecimalFormatting.formatSigned(
+                row.amount,
+                precision: counter.decimalPrecision,
+                unitLabel: counter.unitLabel,
+                unitPosition: counter.unitPosition
+            )
+        }
         undoToast = UndoToastState(entryID: entry.id, message: "Deleted \(formatted)")
         undoDismissTask = Task {
             try? await Task.sleep(for: .seconds(4))

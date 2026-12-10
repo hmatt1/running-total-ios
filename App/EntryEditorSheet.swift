@@ -27,12 +27,20 @@ struct EntryEditorSheet: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("Value") {
-                    Picker("Sign", selection: $isNegative) {
-                        Text("Add (+)").tag(false)
-                        Text("Subtract (−)").tag(true)
+                Section(entry.kind == .set ? "Set Total (=)" : "Value") {
+                    if entry.kind == .delta {
+                        Picker("Sign", selection: $isNegative) {
+                            Text("Add (+)").tag(false)
+                            Text("Subtract (−)").tag(true)
+                        }
+                        .pickerStyle(.segmented)
+                    } else if counter.allowNegativeTotals {
+                        Picker("Sign", selection: $isNegative) {
+                            Text("Positive / Zero").tag(false)
+                            Text("Negative (−)").tag(true)
+                        }
+                        .pickerStyle(.segmented)
                     }
-                    .pickerStyle(.segmented)
 
                     TextField("Amount", text: $magnitudeText)
                         .keyboardType(counter.decimalPrecision.allowsDecimalInput ? .decimalPad : .numberPad)
@@ -75,11 +83,14 @@ struct EntryEditorSheet: View {
     }
 
     private func save() {
-        guard let unsigned = DecimalCodec.parseUserInput(magnitudeText), unsigned > 0 else {
-            errorMessage = "Enter a valid non-zero number."
+        let isSetEntry = entry.kind == .set
+        guard let unsigned = DecimalCodec.parseUserInput(magnitudeText),
+              (isSetEntry ? unsigned >= 0 : unsigned > 0)
+        else {
+            errorMessage = isSetEntry ? "Enter a valid number." : "Enter a valid non-zero number."
             return
         }
-        let signed = isNegative ? -unsigned : unsigned
+        let signed = (isNegative && unsigned != 0) ? -unsigned : unsigned
 
         if !counter.allowNegativeTotals {
             if LedgerCalculator.wouldEditViolateNonNegative(
@@ -87,6 +98,7 @@ struct EntryEditorSheet: View {
                 editingID: entry.id,
                 newAmount: signed,
                 newTimestamp: timestamp,
+                newKind: entry.kind,
                 allowNegativeTotals: false,
                 cadence: counter.resetCadence,
                 weeklyStartDay: counter.weeklyStartDay,

@@ -110,6 +110,10 @@ public struct LogPresetWidgetIntent: AppIntent {
 
         let context = ModelContext(RunningTotalStore.sharedContainer)
         if let counter = RunningTotalStore.counter(with: uuid, in: context) {
+            guard !counter.isArchived else {
+                RunningTotalStore.reloadWidgets()
+                return .result()
+            }
             do {
                 _ = try RunningTotalStore.logEntry(
                     for: counter,

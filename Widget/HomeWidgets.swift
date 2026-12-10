@@ -49,6 +49,8 @@ struct SmallCounterWidgetView: View {
                 Button(intent: LogPresetWidgetIntent(counterID: counter.id, amount: firstPreset)) {
                     Text(DecimalFormatting.formatPreset(firstPreset, precision: counter.precision))
                         .font(.system(.subheadline, design: .monospaced).weight(.semibold))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.55)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 7)
                         .background(accent, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
@@ -124,6 +126,8 @@ struct MediumSingleCounterWidgetView: View {
                         Button(intent: LogPresetWidgetIntent(counterID: counter.id, amount: preset)) {
                             Text(DecimalFormatting.formatPreset(preset, precision: counter.precision))
                                 .font(.system(.subheadline, design: .monospaced).weight(.semibold))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.55)
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 7)
                                 .background(accent, in: RoundedRectangle(cornerRadius: 10, style: .continuous))

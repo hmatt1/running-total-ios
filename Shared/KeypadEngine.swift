@@ -64,7 +64,10 @@ public struct KeypadEngine: Equatable, Sendable {
     }
 
     public mutating func backspace() {
-        guard !rawText.isEmpty else { return }
+        guard !rawText.isEmpty else {
+            sign = .positive
+            return
+        }
         rawText.removeLast()
         if rawText.isEmpty {
             sign = .positive

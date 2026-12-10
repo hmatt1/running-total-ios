@@ -5,13 +5,22 @@ public struct LedgerRowSnapshot: Identifiable, Equatable, Sendable {
     public let amount: Decimal
     public let timestamp: Date
     public let note: String
+    public let kind: LedgerEntryKind
     public let runningTotal: Decimal
 
-    public init(id: UUID, amount: Decimal, timestamp: Date, note: String, runningTotal: Decimal) {
+    public init(
+        id: UUID,
+        amount: Decimal,
+        timestamp: Date,
+        note: String,
+        kind: LedgerEntryKind = .delta,
+        runningTotal: Decimal
+    ) {
         self.id = id
         self.amount = amount
         self.timestamp = timestamp
         self.note = note
+        self.kind = kind
         self.runningTotal = runningTotal
     }
 }
@@ -34,13 +43,22 @@ public struct EntryValue: Equatable, Sendable {
     public let amount: Decimal
     public let timestamp: Date
     public let note: String
+    public let kind: LedgerEntryKind
     public let createdAt: Date
 
-    public init(id: UUID, amount: Decimal, timestamp: Date, note: String, createdAt: Date = Date()) {
+    public init(
+        id: UUID,
+        amount: Decimal,
+        timestamp: Date,
+        note: String,
+        kind: LedgerEntryKind = .delta,
+        createdAt: Date = Date()
+    ) {
         self.id = id
         self.amount = amount
         self.timestamp = timestamp
         self.note = note
+        self.kind = kind
         self.createdAt = createdAt
     }
 
@@ -49,6 +67,7 @@ public struct EntryValue: Equatable, Sendable {
         self.amount = entry.amount
         self.timestamp = entry.timestamp
         self.note = entry.note
+        self.kind = entry.kind
         self.createdAt = entry.createdAt
     }
 }
@@ -88,6 +107,24 @@ public enum LedgerCalculator {
         )
     }
 
+    private static func sortedChronologically(_ entries: [EntryValue]) -> [EntryValue] {
+        entries.sorted {
+            if $0.timestamp != $1.timestamp {
+                return $0.timestamp < $1.timestamp
+            }
+            if $0.createdAt != $1.createdAt {
+                return $0.createdAt < $1.createdAt
+            }
+            return $0.id.uuidString < $1.id.uuidString
+        }
+    }
+
+    private static func chronologicalSum(_ entries: [EntryValue]) -> Decimal {
+        sortedChronologically(entries).reduce(Decimal(0)) { running, entry in
+            entry.kind == .set ? entry.amount : (running + entry.amount)
+        }
+    }
+
     public static func total(
         entries: [EntryValue],
         timeframe: TotalTimeframe,
@@ -99,13 +136,11 @@ public enum LedgerCalculator {
     ) -> Decimal {
         switch timeframe {
         case .allTime:
-            return entries.reduce(Decimal(0)) { $0 + $1.amount }
+            return chronologicalSum(entries)
         case .today:
             let start = calendar.startOfDay(for: asOf)
             let end = calendar.date(byAdding: .day, value: 1, to: start) ?? start.addingTimeInterval(86400)
-            return entries
-                .filter { $0.timestamp >= start && $0.timestamp < end }
-                .reduce(Decimal(0)) { $0 + $1.amount }
+            return chronologicalSum(entries.filter { $0.timestamp >= start && $0.timestamp < end })
         case .currentPeriod:
             guard let interval = ResetPeriodCalculator.activePeriodInterval(
                 cadence: cadence,
@@ -114,11 +149,9 @@ public enum LedgerCalculator {
                 asOf: asOf,
                 calendar: calendar
             ) else {
-                return entries.reduce(Decimal(0)) { $0 + $1.amount }
+                return chronologicalSum(entries)
             }
-            return entries
-                .filter { $0.timestamp >= interval.start && $0.timestamp < interval.end }
-                .reduce(Decimal(0)) { $0 + $1.amount }
+            return chronologicalSum(entries.filter { $0.timestamp >= interval.start && $0.timestamp < interval.end })
         }
     }
 
@@ -134,15 +167,7 @@ public enum LedgerCalculator {
     ) -> [LedgerSectionSnapshot] {
         guard !entries.isEmpty else { return [] }
 
-        let chronological = entries.sorted {
-            if $0.timestamp != $1.timestamp {
-                return $0.timestamp < $1.timestamp
-            }
-            if $0.createdAt != $1.createdAt {
-                return $0.createdAt < $1.createdAt
-            }
-            return $0.id.uuidString < $1.id.uuidString
-        }
+        let chronological = sortedChronologically(entries)
 
         var buckets: [(period: ResetPeriod, rows: [LedgerRowSnapshot], closingSum: Decimal)] = []
         var cumulativeTotal = Decimal(0)
@@ -159,12 +184,13 @@ public enum LedgerCalculator {
 
             let isNewBucket = buckets.last?.period.start != p.start
             if cadence == .never {
-                cumulativeTotal += entry.amount
+                cumulativeTotal = (entry.kind == .set) ? entry.amount : (cumulativeTotal + entry.amount)
                 let row = LedgerRowSnapshot(
                     id: entry.id,
                     amount: entry.amount,
                     timestamp: entry.timestamp,
                     note: entry.note,
+                    kind: entry.kind,
                     runningTotal: cumulativeTotal
                 )
                 if isNewBucket {
@@ -180,16 +206,19 @@ public enum LedgerCalculator {
                         amount: entry.amount,
                         timestamp: entry.timestamp,
                         note: entry.note,
+                        kind: entry.kind,
                         runningTotal: entry.amount
                     )
                     buckets.append((period: p, rows: [row], closingSum: entry.amount))
                 } else {
-                    let nextSum = buckets[buckets.count - 1].closingSum + entry.amount
+                    let prevSum = buckets[buckets.count - 1].closingSum
+                    let nextSum = (entry.kind == .set) ? entry.amount : (prevSum + entry.amount)
                     let row = LedgerRowSnapshot(
                         id: entry.id,
                         amount: entry.amount,
                         timestamp: entry.timestamp,
                         note: entry.note,
+                        kind: entry.kind,
                         runningTotal: nextSum
                     )
                     buckets[buckets.count - 1].rows.append(row)
@@ -213,6 +242,7 @@ public enum LedgerCalculator {
         entries: [EntryValue],
         adding amount: Decimal,
         at timestamp: Date,
+        kind: LedgerEntryKind = .delta,
         allowNegativeTotals: Bool,
         cadence: ResetCadence,
         weeklyStartDay: Int = 1,
@@ -220,15 +250,19 @@ public enum LedgerCalculator {
         calendar: Calendar = .current
     ) -> Bool {
         guard !allowNegativeTotals else { return false }
-        let periodTotal = currentTotal(
-            entries: entries,
+        if kind == .set && amount < 0 {
+            return true
+        }
+        let candidate = EntryValue(id: UUID(), amount: amount, timestamp: timestamp, note: "", kind: kind, createdAt: Date())
+        let resultingTotal = currentTotal(
+            entries: entries + [candidate],
             cadence: cadence,
             weeklyStartDay: weeklyStartDay,
             monthlyStartDay: monthlyStartDay,
             asOf: timestamp,
             calendar: calendar
         )
-        return (periodTotal + amount) < 0
+        return resultingTotal < 0
     }
 
     public static func wouldEditViolateNonNegative(
@@ -236,6 +270,7 @@ public enum LedgerCalculator {
         editingID: UUID,
         newAmount: Decimal,
         newTimestamp: Date,
+        newKind: LedgerEntryKind = .delta,
         allowNegativeTotals: Bool,
         cadence: ResetCadence,
         weeklyStartDay: Int = 1,
@@ -251,6 +286,7 @@ public enum LedgerCalculator {
             entries: otherEntries,
             adding: newAmount,
             at: newTimestamp,
+            kind: newKind,
             allowNegativeTotals: false,
             cadence: cadence,
             weeklyStartDay: weeklyStartDay,
@@ -291,6 +327,32 @@ public enum LedgerCalculator {
             }
         }
         return false
+    }
+
+    /// Filters entries within [startDate, endDate]. When both endpoints are exact midnight
+    /// (as passed by Shortcuts date-only pickers, e.g. Dec 9 .. Dec 9), includes the entire end day.
+    public static func entriesInDateRange(
+        entries: [EntryValue],
+        startDate: Date,
+        endDate: Date,
+        calendar: Calendar = .current
+    ) -> [EntryValue] {
+        let lower = min(startDate, endDate)
+        let upper = max(startDate, endDate)
+
+        let lowerIsMidnight = calendar.startOfDay(for: lower) == lower
+        let upperIsMidnight = calendar.startOfDay(for: upper) == upper
+
+        if lowerIsMidnight && upperIsMidnight,
+           let exclusiveEnd = calendar.date(byAdding: .day, value: 1, to: upper) {
+            return entries
+                .filter { $0.timestamp >= lower && $0.timestamp < exclusiveEnd }
+                .sorted { $0.timestamp > $1.timestamp }
+        }
+
+        return entries
+            .filter { $0.timestamp >= lower && $0.timestamp <= upper }
+            .sorted { $0.timestamp > $1.timestamp }
     }
 
     public static func targetProgress(total: Decimal, target: Decimal?) -> Double? {

@@ -32,20 +32,18 @@ public struct GetHistoryIntent: AppIntent {
             throw RunningTotalStoreError.counterNotFound
         }
 
-        let lower = min(startDate, endDate)
-        let upper = max(startDate, endDate)
-
-        let matched = model.activeEntries
-            .filter { $0.timestamp >= lower && $0.timestamp <= upper }
-            .sorted { $0.timestamp > $1.timestamp }
-            .map {
-                LedgerEntryAppEntity(
-                    id: $0.id,
-                    amount: NSDecimalNumber(decimal: $0.amount).doubleValue,
-                    date: $0.timestamp,
-                    note: $0.note
-                )
-            }
+        let matched = LedgerCalculator.entriesInDateRange(
+            entries: model.activeEntries.map(EntryValue.init),
+            startDate: startDate,
+            endDate: endDate
+        ).map {
+            LedgerEntryAppEntity(
+                id: $0.id,
+                amount: NSDecimalNumber(decimal: $0.amount).doubleValue,
+                date: $0.timestamp,
+                note: $0.note
+            )
+        }
 
         return .result(value: matched)
     }

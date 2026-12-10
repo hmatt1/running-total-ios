@@ -20,6 +20,12 @@ public struct OpenTotalIntent: AppIntent {
     public func perform() async throws -> some IntentResult {
         AppPreferences.pendingDeepLinkCounterID = counter.id
         AppPreferences.lastActiveCounterID = counter.id
+        await MainActor.run {
+            NotificationCenter.default.post(
+                name: DeepLink.counterNavigationNotification,
+                object: counter.id
+            )
+        }
         return .result()
     }
 }

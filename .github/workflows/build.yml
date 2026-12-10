@@ -138,7 +138,7 @@ jobs:
             echo "ERROR: the widget extension is missing LogPresetWidgetIntent App Intents metadata."
             exit 1
           fi
-          for intent in AddToTotalIntent GetTotalIntent OpenTotalIntent GetHistoryIntent; do
+          for intent in AddToTotalIntent SetTotalIntent GetTotalIntent OpenTotalIntent GetHistoryIntent; do
             if ! grep -rl "$intent" "$APP_DIR"/Metadata.appintents 2>/dev/null; then
               echo "ERROR: the app bundle is missing $intent App Intents metadata."
               exit 1

@@ -28,6 +28,7 @@ struct CounterSettingsSheet: View {
     @State private var preset2Text: String = ""
     @State private var preset3Text: String = ""
     @State private var isConfirmingDelete: Bool = false
+    @State private var isShowingSetTotal: Bool = false
 
     private let weekdays: [(Int, String)] = [
         (1, "Sunday"), (2, "Monday"), (3, "Tuesday"), (4, "Wednesday"),
@@ -169,6 +170,15 @@ struct CounterSettingsSheet: View {
                 }
 
                 if case .edit(let counter) = mode {
+                    Section("Current Total") {
+                        Button {
+                            isShowingSetTotal = true
+                        } label: {
+                            Label("Set Current Total…", systemImage: "equal.circle")
+                        }
+                        .accessibilityIdentifier("set-current-total-button")
+                    }
+
                     Section {
                         Button {
                             RunningTotalStore.archiveCounter(counter, in: modelContext)
@@ -208,6 +218,13 @@ struct CounterSettingsSheet: View {
                 Button("Cancel", role: .cancel) {}
             } message: {
                 Text("This permanently deletes the counter and all of its entries.")
+            }
+            .sheet(isPresented: $isShowingSetTotal) {
+                if case .edit(let counter) = mode {
+                    SetTotalSheet(counter: counter) {
+                        dismiss()
+                    }
+                }
             }
         }
     }

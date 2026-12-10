@@ -61,6 +61,11 @@ public enum TotalTimeframe: String, CaseIterable, Codable, Sendable {
     case allTime
 }
 
+public enum LedgerEntryKind: String, CaseIterable, Codable, Sendable {
+    case delta
+    case set
+}
+
 /// Exact base-10 string <-> Decimal conversion so CloudKit sync never loses precision to Double.
 public enum DecimalCodec {
     private static let posixLocale = Locale(identifier: "en_US_POSIX")
@@ -324,6 +329,7 @@ public final class LedgerEntry {
     public var amountString: String = "0"
     public var timestamp: Date = Date()
     public var note: String = ""
+    public var kindRaw: String = LedgerEntryKind.delta.rawValue
     public var isSoftDeleted: Bool = false
     public var deletedAt: Date? = nil
     public var createdAt: Date = Date()
@@ -335,6 +341,7 @@ public final class LedgerEntry {
         amount: Decimal,
         timestamp: Date = Date(),
         note: String = "",
+        kind: LedgerEntryKind = .delta,
         isSoftDeleted: Bool = false,
         deletedAt: Date? = nil,
         createdAt: Date = Date(),
@@ -345,11 +352,20 @@ public final class LedgerEntry {
         self.amountString = DecimalCodec.encode(amount)
         self.timestamp = timestamp
         self.note = LedgerEntry.sanitizedNote(note)
+        self.kindRaw = kind.rawValue
         self.isSoftDeleted = isSoftDeleted
         self.deletedAt = deletedAt
         self.createdAt = createdAt
         self.updatedAt = updatedAt
         self.counter = counter
+    }
+
+    public var kind: LedgerEntryKind {
+        get { LedgerEntryKind(rawValue: kindRaw) ?? .delta }
+        set {
+            kindRaw = newValue.rawValue
+            updatedAt = Date()
+        }
     }
 
     public static func sanitizedNote(_ value: String) -> String {

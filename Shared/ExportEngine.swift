@@ -20,6 +20,7 @@ public struct ExportCounterPayload: Codable, Equatable, Sendable {
 
 public struct ExportEntryPayload: Codable, Equatable, Sendable {
     public let id: UUID
+    public let kind: String
     public let amount: String
     public let timestamp: Date
     public let note: String
@@ -36,7 +37,7 @@ public enum ExportEngine {
         iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
 
         var lines: [String] = [
-            "counter_id,counter_name,entry_id,timestamp_iso8601,amount,unit,note"
+            "counter_id,counter_name,entry_id,timestamp_iso8601,kind,amount,unit,note"
         ]
 
         for counter in counters {
@@ -47,6 +48,7 @@ public enum ExportEngine {
                     csvEscape(counter.name),
                     csvEscape(entry.id.uuidString),
                     csvEscape(iso.string(from: entry.timestamp)),
+                    csvEscape(entry.kindRaw),
                     csvEscape(entry.amountString),
                     csvEscape(counter.unitLabel),
                     csvEscape(entry.note)
@@ -79,6 +81,7 @@ public enum ExportEngine {
                     .map { entry in
                         ExportEntryPayload(
                             id: entry.id,
+                            kind: entry.kindRaw,
                             amount: entry.amountString,
                             timestamp: entry.timestamp,
                             note: entry.note
