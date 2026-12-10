@@ -389,19 +389,15 @@ struct PrimaryEntryView: View {
                     asOf: referenceDate
                 )
                 if showCurrentPreview, let delta = keypad.parsedSignedDecimal, delta != 0 {
-                    let preview: Decimal
-                    if isCustomDate {
-                        let candidate = EntryValue(id: UUID(), amount: delta, timestamp: entryDate, note: "")
-                        preview = LedgerCalculator.currentTotal(
-                            entries: cachedEntries + [candidate],
+                    let preview: Decimal = isCustomDate
+                        ? LedgerCalculator.currentTotal(
+                            entries: cachedEntries + [EntryValue(id: UUID(), amount: delta, timestamp: entryDate, note: "")],
                             cadence: counter.resetCadence,
                             weeklyStartDay: counter.weeklyStartDay,
                             monthlyStartDay: counter.monthlyStartDay,
                             asOf: referenceDate
                         )
-                    } else {
-                        preview = currentTotal + delta
-                    }
+                        : (currentTotal + delta)
                     let previewString = DecimalFormatting.formatTotal(
                         preview,
                         precision: counter.decimalPrecision,
