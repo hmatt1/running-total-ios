@@ -368,7 +368,6 @@ struct PrimaryEntryView: View {
 
             Button {
                 isEditingNote = true
-                isNoteFieldFocused = true
             } label: {
                 HStack(spacing: 6) {
                     Image(systemName: "note.text")
@@ -423,6 +422,9 @@ struct PrimaryEntryView: View {
         }
         .padding(.horizontal, 16)
         .padding(.bottom, 8)
+        .onAppear {
+            isNoteFieldFocused = true
+        }
     }
 
     private var datePickerSheet: some View {

@@ -85,7 +85,6 @@ struct MyRunningTotalApp: App {
         for (amt, offset, note) in waterEntries {
             let e = LedgerEntry(amount: amt, timestamp: now.addingTimeInterval(offset), note: note, counter: water)
             context.insert(e)
-            water.entries?.append(e)
         }
 
         let coffeeEntries: [(Decimal, Int, String)] = [
@@ -97,7 +96,6 @@ struct MyRunningTotalApp: App {
             let ts = cal.date(byAdding: .day, value: dayOffset, to: now) ?? now
             let e = LedgerEntry(amount: amt, timestamp: ts, note: note, counter: coffee)
             context.insert(e)
-            coffee.entries?.append(e)
         }
 
         let mileEntries: [(Decimal, Int, String)] = [
@@ -108,7 +106,6 @@ struct MyRunningTotalApp: App {
             let ts = cal.date(byAdding: .day, value: dayOffset, to: now) ?? now
             let e = LedgerEntry(amount: amt, timestamp: ts, note: note, counter: miles)
             context.insert(e)
-            miles.entries?.append(e)
         }
 
         try? context.save()

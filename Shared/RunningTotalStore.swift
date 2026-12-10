@@ -52,12 +52,22 @@ public enum RunningTotalStore {
             )
             return try ModelContainer(for: schema, configurations: [fallback])
         } catch {
-            // Last-resort local store without CloudKit so the app never crashes on launch
-            let localConfig = ModelConfiguration(
-                schema: schema,
-                isStoredInMemoryOnly: inMemory,
-                cloudKitDatabase: .none
-            )
+            // Last-resort local store without CloudKit, still preserving the shared App Group URL
+            // so the main app and widget extension never diverge onto separate SQLite files.
+            let localConfig: ModelConfiguration
+            if !inMemory, let storeURL = AppGroup.storeURL {
+                localConfig = ModelConfiguration(
+                    schema: schema,
+                    url: storeURL,
+                    cloudKitDatabase: .none
+                )
+            } else {
+                localConfig = ModelConfiguration(
+                    schema: schema,
+                    isStoredInMemoryOnly: inMemory,
+                    cloudKitDatabase: .none
+                )
+            }
             do {
                 return try ModelContainer(for: schema, configurations: [localConfig])
             } catch {
@@ -141,7 +151,7 @@ public enum RunningTotalStore {
         context.insert(entry)
         if counter.entries == nil {
             counter.entries = [entry]
-        } else {
+        } else if !(counter.entries?.contains(where: { $0.id == entry.id }) ?? false) {
             counter.entries?.append(entry)
         }
         try context.save()
