@@ -44,14 +44,29 @@ struct SingleCounterWidgetView: View {
     }
 
     private var primaryAmount: Decimal {
-        counter.quickPresets.first(where: { $0 > 0 }) ?? counter.quickPresets.first ?? Decimal(1)
+        counter.quickPresets.first(where: { $0 > 0 }) ?? Decimal(1)
     }
 
-    private var tapAmounts: [Decimal] {
-        if !counter.quickPresets.isEmpty {
-            return Array(counter.quickPresets.prefix(3))
+    private var positiveAmounts: [Decimal] {
+        let positives = counter.quickPresets.filter { $0 > 0 }
+        return positives.isEmpty ? [Decimal(1)] : Array(positives.prefix(3))
+    }
+
+    private var explicitNegatives: [Decimal] {
+        counter.quickPresets.filter { $0 < 0 }
+    }
+
+    private var compactTapAmounts: [Decimal] {
+        guard counter.allowSubtraction else {
+            return positiveAmounts
         }
-        return counter.allowSubtraction ? [Decimal(-1), Decimal(1)] : [Decimal(1)]
+        if !explicitNegatives.isEmpty {
+            return Array((explicitNegatives + positiveAmounts).prefix(3))
+        }
+        if positiveAmounts.count == 1 {
+            return [-positiveAmounts[0], positiveAmounts[0]]
+        }
+        return [-positiveAmounts[0]] + Array(positiveAmounts.prefix(2))
     }
 
     private var smallBody: some View {
@@ -85,7 +100,14 @@ struct SingleCounterWidgetView: View {
 
             Spacer(minLength: 4)
 
-            tapButton(amount: primaryAmount, verticalPadding: 7, cornerRadius: 10, font: .subheadline)
+            if counter.allowSubtraction {
+                HStack(spacing: 6) {
+                    tapButton(amount: -primaryAmount, verticalPadding: 7, cornerRadius: 10, font: .subheadline)
+                    tapButton(amount: primaryAmount, verticalPadding: 7, cornerRadius: 10, font: .subheadline)
+                }
+            } else {
+                tapButton(amount: primaryAmount, verticalPadding: 7, cornerRadius: 10, font: .subheadline)
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
     }
@@ -130,7 +152,7 @@ struct SingleCounterWidgetView: View {
             Spacer(minLength: 2)
 
             HStack(spacing: 8) {
-                ForEach(Array(tapAmounts.enumerated()), id: \.offset) { _, amount in
+                ForEach(Array(compactTapAmounts.enumerated()), id: \.offset) { _, amount in
                     tapButton(amount: amount, verticalPadding: 8, cornerRadius: 10, font: .subheadline)
                 }
             }
@@ -185,9 +207,24 @@ struct SingleCounterWidgetView: View {
 
             Spacer(minLength: 8)
 
-            HStack(spacing: 10) {
-                ForEach(Array(tapAmounts.enumerated()), id: \.offset) { _, amount in
-                    tapButton(amount: amount, verticalPadding: 14, cornerRadius: 16, font: .title3)
+            if counter.allowSubtraction && explicitNegatives.isEmpty && positiveAmounts.count >= 2 {
+                VStack(spacing: 8) {
+                    HStack(spacing: 10) {
+                        ForEach(Array(positiveAmounts.enumerated()), id: \.offset) { _, amount in
+                            tapButton(amount: amount, verticalPadding: 14, cornerRadius: 16, font: .title3)
+                        }
+                    }
+                    HStack(spacing: 10) {
+                        ForEach(Array(positiveAmounts.enumerated()), id: \.offset) { _, amount in
+                            tapButton(amount: -amount, verticalPadding: 10, cornerRadius: 12, font: .subheadline)
+                        }
+                    }
+                }
+            } else {
+                HStack(spacing: 10) {
+                    ForEach(Array(compactTapAmounts.enumerated()), id: \.offset) { _, amount in
+                        tapButton(amount: amount, verticalPadding: 14, cornerRadius: 16, font: .title3)
+                    }
                 }
             }
         }
@@ -292,17 +329,45 @@ struct MultiCounterGridWidgetView: View {
 
                         Spacer(minLength: 2)
 
-                        Button(intent: LogPresetWidgetIntent(counterID: counter.id, amount: primaryAmount)) {
-                            Text(DecimalFormatting.formatPreset(primaryAmount, precision: counter.precision))
-                                .font(.system(.subheadline, design: .monospaced).weight(.semibold))
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.6)
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 7)
-                                .background(accent, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                                .foregroundStyle(counter.accentColor.buttonForeground(for: colorScheme))
+                        if counter.allowSubtraction {
+                            HStack(spacing: 6) {
+                                Button(intent: LogPresetWidgetIntent(counterID: counter.id, amount: -primaryAmount)) {
+                                    Text(DecimalFormatting.formatPreset(-primaryAmount, precision: counter.precision))
+                                        .font(.system(.subheadline, design: .monospaced).weight(.semibold))
+                                        .lineLimit(1)
+                                        .minimumScaleFactor(0.6)
+                                        .frame(maxWidth: .infinity)
+                                        .padding(.vertical, 7)
+                                        .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                        .foregroundStyle(.primary)
+                                }
+                                .buttonStyle(.plain)
+
+                                Button(intent: LogPresetWidgetIntent(counterID: counter.id, amount: primaryAmount)) {
+                                    Text(DecimalFormatting.formatPreset(primaryAmount, precision: counter.precision))
+                                        .font(.system(.subheadline, design: .monospaced).weight(.semibold))
+                                        .lineLimit(1)
+                                        .minimumScaleFactor(0.6)
+                                        .frame(maxWidth: .infinity)
+                                        .padding(.vertical, 7)
+                                        .background(accent, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                        .foregroundStyle(counter.accentColor.buttonForeground(for: colorScheme))
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        } else {
+                            Button(intent: LogPresetWidgetIntent(counterID: counter.id, amount: primaryAmount)) {
+                                Text(DecimalFormatting.formatPreset(primaryAmount, precision: counter.precision))
+                                    .font(.system(.subheadline, design: .monospaced).weight(.semibold))
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.6)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 7)
+                                    .background(accent, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                    .foregroundStyle(counter.accentColor.buttonForeground(for: colorScheme))
+                            }
+                            .buttonStyle(.plain)
                         }
-                        .buttonStyle(.plain)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
                     .padding(10)
