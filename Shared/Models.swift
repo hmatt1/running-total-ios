@@ -74,10 +74,55 @@ public enum DecimalCodec {
         guard let raw = string?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
             return nil
         }
+        guard isValidPosixDecimalSyntax(raw) else {
+            return nil
+        }
         guard let val = Decimal(string: raw, locale: posixLocale), !val.isNaN else {
             return nil
         }
         return val
+    }
+
+    /// Rejects Foundation's permissive prefix parsing (e.g., "12abc" -> 12, "12.5.6" -> 12.5).
+    private static func isValidPosixDecimalSyntax(_ s: String) -> Bool {
+        var idx = s.startIndex
+        if idx < s.endIndex && s[idx] == "-" {
+            idx = s.index(after: idx)
+        }
+        guard idx < s.endIndex else { return false }
+        var sawDigit = false
+        var sawDot = false
+        while idx < s.endIndex {
+            let ch = s[idx]
+            if ch >= "0" && ch <= "9" {
+                sawDigit = true
+            } else if ch == "." && !sawDot {
+                sawDot = true
+            } else {
+                return false
+            }
+            idx = s.index(after: idx)
+        }
+        return sawDigit
+    }
+
+    /// Converts a finite Double (e.g. from AppIntents/Shortcuts) into exact base-10 Decimal
+    /// via its shortest decimal string representation, supporting scientific notation like "1e-05".
+    public static func fromDouble(_ value: Double) -> Decimal? {
+        guard value.isFinite else { return nil }
+        guard let dec = Decimal(string: String(value), locale: posixLocale), !dec.isNaN else {
+            return nil
+        }
+        return dec
+    }
+
+    /// Formats a Decimal for editable text fields using the user's locale decimal separator
+    /// (with no grouping separators) so editing and re-saving never corrupts decimals across locales.
+    public static func encodeForUserInput(_ value: Decimal, locale: Locale = .current) -> String {
+        let posix = encode(value)
+        let decimalSep = locale.decimalSeparator ?? "."
+        guard decimalSep != "." else { return posix }
+        return posix.replacingOccurrences(of: ".", with: decimalSep)
     }
 
     /// Parses user-typed unsigned/signed decimal text respecting the given locale's decimal
@@ -94,14 +139,37 @@ public enum DecimalCodec {
             .replacingOccurrences(of: " ", with: "")
             .replacingOccurrences(of: "\u{00A0}", with: "")
 
-        if !groupingSep.isEmpty && groupingSep != decimalSep {
-            normalized = normalized.replacingOccurrences(of: groupingSep, with: "")
-        }
-        if decimalSep != "." {
-            normalized = normalized.replacingOccurrences(of: decimalSep, with: ".")
-        }
         if normalized.hasPrefix("+") {
             normalized.removeFirst()
+        }
+
+        let hasDecimalSep = normalized.contains(decimalSep)
+        let hasGroupingSep = !groupingSep.isEmpty && groupingSep != decimalSep && normalized.contains(groupingSep)
+
+        if hasGroupingSep {
+            if hasDecimalSep {
+                // Both separators present: groupingSep is unambiguously grouping (e.g. "1.234,50")
+                normalized = normalized.replacingOccurrences(of: groupingSep, with: "")
+            } else {
+                // Only groupingSep present: only treat as grouping if it forms valid 3-digit groups
+                // (e.g. "1.234" or "1.234.567"). Otherwise (e.g. pasted "12.50" in de_DE), treat "." as decimal!
+                let unsignedPart = normalized.hasPrefix("-") ? String(normalized.dropFirst()) : normalized
+                let parts = unsignedPart.components(separatedBy: groupingSep)
+                let looksLikeGrouping = parts.count >= 2
+                    && !parts[0].isEmpty && parts[0].count <= 3
+                    && parts.dropFirst().allSatisfy { $0.count == 3 && $0.allSatisfy(\.isNumber) }
+                if looksLikeGrouping {
+                    normalized = normalized.replacingOccurrences(of: groupingSep, with: "")
+                } else if groupingSep == "." {
+                    // Leave "." as decimal separator
+                } else {
+                    normalized = normalized.replacingOccurrences(of: groupingSep, with: "")
+                }
+            }
+        }
+
+        if decimalSep != "." && normalized.contains(decimalSep) {
+            normalized = normalized.replacingOccurrences(of: decimalSep, with: ".")
         }
         return decode(normalized)
     }
@@ -111,7 +179,10 @@ public enum DecimalCodec {
     }
 
     public static func encodeList(_ values: [Decimal]) -> String {
-        let strings = values.prefix(3).map { encode($0) }
+        let strings = values
+            .filter { !$0.isNaN && $0 != 0 }
+            .prefix(3)
+            .map { encode($0) }
         guard let data = try? JSONEncoder().encode(strings),
               let json = String(data: data, encoding: .utf8)
         else {
@@ -126,7 +197,11 @@ public enum DecimalCodec {
         else {
             return []
         }
-        return strings.compactMap { decode($0) }.prefix(3).map { $0 }
+        return strings
+            .compactMap { decode($0) }
+            .filter { !$0.isNaN && $0 != 0 }
+            .prefix(3)
+            .map { $0 }
     }
 }
 

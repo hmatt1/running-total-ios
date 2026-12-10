@@ -19,7 +19,7 @@ struct EntryEditorSheet: View {
         self.entry = entry
         let amt = entry.amount
         _isNegative = State(initialValue: amt < 0)
-        _magnitudeText = State(initialValue: DecimalCodec.encode(amt < 0 ? -amt : amt))
+        _magnitudeText = State(initialValue: DecimalCodec.encodeForUserInput(amt < 0 ? -amt : amt))
         _timestamp = State(initialValue: entry.timestamp)
         _note = State(initialValue: entry.note)
     }

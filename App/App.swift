@@ -14,6 +14,10 @@ struct MyRunningTotalApp: App {
         } else {
             self.container = RunningTotalStore.sharedContainer
         }
+        RunningTotalStore.onCountersChanged = {
+            RunningTotalShortcuts.updateAppShortcutParameters()
+        }
+        RunningTotalShortcuts.updateAppShortcutParameters()
     }
 
     var body: some Scene {

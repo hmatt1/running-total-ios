@@ -24,6 +24,12 @@ public enum RunningTotalStore {
 
     public static let sharedContainer: ModelContainer = makeContainer(inMemory: false)
 
+    public static var onCountersChanged: (() -> Void)?
+
+    private static var isAppExtension: Bool {
+        Bundle.main.bundlePath.hasSuffix(".appex")
+    }
+
     public static func makeContainer(inMemory: Bool = false) -> ModelContainer {
         do {
             if inMemory {
@@ -36,10 +42,15 @@ public enum RunningTotalStore {
             }
 
             if let storeURL = AppGroup.storeURL {
+                // Keep widget extensions well under WidgetKit's ~30 MB RAM limit by letting
+                // the main app own CloudKit sync while both share the same App Group SQLite store.
+                let cloudKit: ModelConfiguration.CloudKitDatabase = isAppExtension
+                    ? .none
+                    : .private(AppGroup.cloudKitContainerIdentifier)
                 let config = ModelConfiguration(
                     schema: schema,
                     url: storeURL,
-                    cloudKitDatabase: .private(AppGroup.cloudKitContainerIdentifier)
+                    cloudKitDatabase: cloudKit
                 )
                 return try ModelContainer(for: schema, configurations: [config])
             }
@@ -210,5 +221,6 @@ public enum RunningTotalStore {
         #if canImport(WidgetKit)
         ControlCenter.shared.reloadAllControls()
         #endif
+        onCountersChanged?()
     }
 }

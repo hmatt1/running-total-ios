@@ -36,11 +36,7 @@ public struct AddToTotalIntent: AppIntent {
             throw RunningTotalStoreError.counterNotFound
         }
 
-        guard amount.isFinite, amount != 0 else {
-            throw RunningTotalStoreError.zeroAmount
-        }
-        // Convert Double via string representation to avoid binary float artifacts like 0.30000000000000004
-        guard let decimalAmount = DecimalCodec.decode(String(amount)) else {
+        guard let decimalAmount = DecimalCodec.fromDouble(amount), decimalAmount != 0 else {
             throw RunningTotalStoreError.zeroAmount
         }
         _ = try RunningTotalStore.logEntry(

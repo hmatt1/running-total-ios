@@ -46,9 +46,9 @@ struct CounterSettingsSheet: View {
             _resetCadence = State(initialValue: counter.resetCadence)
             _weeklyStartDay = State(initialValue: counter.weeklyStartDay)
             _monthlyStartDay = State(initialValue: counter.monthlyStartDay)
-            _targetText = State(initialValue: counter.targetValueString ?? "")
+            _targetText = State(initialValue: counter.targetValue.map { DecimalCodec.encodeForUserInput($0) } ?? "")
             _accentColor = State(initialValue: counter.accentColor)
-            let presets = counter.quickPresets.map(DecimalCodec.encode)
+            let presets = counter.quickPresets.map { DecimalCodec.encodeForUserInput($0) }
             _preset1Text = State(initialValue: presets.indices.contains(0) ? presets[0] : "")
             _preset2Text = State(initialValue: presets.indices.contains(1) ? presets[1] : "")
             _preset3Text = State(initialValue: presets.indices.contains(2) ? presets[2] : "")

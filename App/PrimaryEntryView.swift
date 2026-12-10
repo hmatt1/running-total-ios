@@ -61,12 +61,18 @@ struct PrimaryEntryView: View {
         .onAppear {
             bootstrapInitialCounter()
             consumePendingDeepLink()
+            if let id = requestedCounterID {
+                dismissAllSheets()
+                switchToCounterID(id)
+                requestedCounterID = nil
+            }
         }
         .onDisappear {
             undoDismissTask?.cancel()
         }
         .onChange(of: requestedCounterID) { _, newValue in
             if let id = newValue {
+                dismissAllSheets()
                 switchToCounterID(id)
                 requestedCounterID = nil
             }
@@ -77,10 +83,14 @@ struct PrimaryEntryView: View {
                 consumePendingDeepLink()
             }
         }
-        .onChange(of: activeCounters.map(\.id)) { _, _ in
+        .onChange(of: activeCounters.map(\.id)) { _, ids in
             if activeCounters.isEmpty {
                 let created = RunningTotalStore.ensureDefaultCounterExists(in: modelContext)
                 selectCounter(created)
+            } else if let selected = selectedCounterID, !ids.contains(selected) {
+                if let first = activeCounters.first {
+                    selectCounter(first)
+                }
             } else if let current = activeCounter {
                 keypad.configure(allowsDecimal: current.decimalPrecision.allowsDecimalInput)
             }
@@ -610,8 +620,16 @@ struct PrimaryEntryView: View {
     private func consumePendingDeepLink() {
         if let pending = AppPreferences.pendingDeepLinkCounterID {
             AppPreferences.pendingDeepLinkCounterID = nil
+            dismissAllSheets()
             switchToCounterID(pending)
         }
+    }
+
+    private func dismissAllSheets() {
+        isShowingSwitcher = false
+        isShowingHistory = false
+        isShowingCounterSettings = false
+        isShowingDatePicker = false
     }
 
     private func switchToCounterID(_ id: UUID) {
