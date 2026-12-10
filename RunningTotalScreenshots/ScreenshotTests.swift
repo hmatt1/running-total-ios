@@ -14,30 +14,37 @@ final class ScreenshotTests: XCTestCase {
 
     func testCaptureAppStoreScreenshots() {
         let app = XCUIApplication()
+        app.launchArguments = ["-screenshot-demo-data"]
         app.launch()
 
-        // 01: Primary entry canvas with an entry typed
-        let digit1 = app.buttons["keypad-digit-1"]
-        let digit2 = app.buttons["keypad-digit-2"]
-        let submit = app.buttons["keypad-submit"]
-        XCTAssertTrue(digit1.waitForExistence(timeout: 5))
+        let digit8 = app.buttons["keypad-digit-8"]
+        XCTAssertTrue(digit8.waitForExistence(timeout: 5))
 
-        digit1.tap()
-        digit2.tap()
-        submit.tap()
-
-        app.buttons["keypad-digit-8"].tap()
+        // 01: Primary entry canvas with active input + live preview + target bar
+        digit8.tap()
         captureScreenshot(named: "01-primary-canvas")
 
-        // 02: History ledger
+        // Submit +8 so total updates and shows Undo toast
+        app.buttons["keypad-submit"].tap()
+        sleep(1)
+        captureScreenshot(named: "02-logged-undo-toast")
+
+        // 03: History ledger with period grouping & notes
         app.buttons["open-history-button"].tap()
         sleep(1)
-        captureScreenshot(named: "02-history-ledger")
+        captureScreenshot(named: "03-history-ledger")
         app.buttons["Done"].tap()
 
-        // 03: Counter switcher
+        // 04: Counter switcher with multiple counters
         app.buttons["counter-switcher-button"].tap()
         sleep(1)
-        captureScreenshot(named: "03-counter-switcher")
+        captureScreenshot(named: "04-counter-switcher")
+        app.staticTexts["Eating Out"].tap()
+        sleep(1)
+
+        // 05: Counter settings sheet
+        app.buttons["counter-settings-button"].tap()
+        sleep(1)
+        captureScreenshot(named: "05-counter-settings")
     }
 }

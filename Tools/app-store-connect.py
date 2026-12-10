@@ -46,17 +46,26 @@ REVIEW_NOTES = (
 )
 
 AGE_RATING_ATTRIBUTES = {
+    "advertising": False,
+    "ageAssurance": False,
     "alcoholTobaccoOrDrugUseOrReferences": "NONE",
     "contests": "NONE",
     "gambling": False,
     "gamblingSimulated": "NONE",
+    "gunsOrOtherWeapons": "NONE",
+    "healthOrWellnessTopics": False,
     "horrorOrFearThemes": "NONE",
+    "lootBox": False,
     "matureOrSuggestiveThemes": "NONE",
     "medicalOrTreatmentInformation": "NONE",
+    "messagingAndChat": False,
+    "parentalControls": False,
     "profanityOrCrudeHumor": "NONE",
     "sexualContentGraphicAndNudity": "NONE",
     "sexualContentOrNudity": "NONE",
+    "socialMedia": False,
     "unrestrictedWebAccess": False,
+    "userGeneratedContent": False,
     "violenceCartoonOrFantasy": "NONE",
     "violenceRealistic": "NONE",
     "violenceRealisticProlongedGraphicOrSadistic": "NONE",
@@ -137,6 +146,17 @@ def main():
     write("PATCH", f"/ageRatingDeclarations/{age}",
           {"data": {"type": "ageRatingDeclarations", "id": age, "attributes": AGE_RATING_ATTRIBUTES}},
           "set age rating")
+
+    write("PATCH", f"/appInfos/{app_info_id}",
+          {"data": {
+              "type": "appInfos",
+              "id": app_info_id,
+              "relationships": {
+                  "primaryCategory": {"data": {"type": "appCategories", "id": "UTILITIES"}},
+                  "secondaryCategory": {"data": {"type": "appCategories", "id": "PRODUCTIVITY"}},
+              },
+          }},
+          "set primary (Utilities) and secondary (Productivity) categories")
 
     versions = api("GET", f"/apps/{app_id}/appStoreVersions").get("data", [])
     editable = next((v for v in versions if v["attributes"].get("appStoreState") in (
