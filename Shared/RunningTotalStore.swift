@@ -128,6 +128,62 @@ public enum RunningTotalStore {
         return (try? context.fetch(descriptor))?.first
     }
 
+    /// Fetches non-deleted entries directly from the persistent store so cross-process
+    /// widget/intent writes are always reflected immediately without stale relationship caches.
+    public static func fetchActiveEntries(for counterID: UUID, in context: ModelContext) -> [LedgerEntry] {
+        let descriptor = FetchDescriptor<LedgerEntry>(
+            predicate: #Predicate { !$0.isSoftDeleted }
+        )
+        let all = (try? context.fetch(descriptor)) ?? []
+        return all.filter { $0.counter?.id == counterID }
+    }
+
+    /// Removes duplicate untouched default "Total" counters created during a multi-device
+    /// CloudKit first-install race, while never removing customized counters or any counter with entries.
+    @discardableResult
+    public static func pruneDuplicateEmptyDefaultCounters(in context: ModelContext) -> Int {
+        let active = activeCounters(in: context)
+        guard active.count >= 2 else { return 0 }
+
+        func isUntouchedEmptyDefault(_ c: Counter) -> Bool {
+            c.name == "Total"
+                && c.unitLabel.isEmpty
+                && c.targetValueString == nil
+                && c.quickPresets.isEmpty
+                && c.resetCadence == .never
+                && c.accentColor == .slateBlue
+                && c.decimalPrecision == .auto
+                && c.allowNegativeTotals == true
+                && (c.entries ?? []).isEmpty
+        }
+
+        let totalNamedCounters = active.filter { $0.name == "Total" }
+        guard totalNamedCounters.count >= 2 else { return 0 }
+
+        let untouchedDefaults = totalNamedCounters
+            .filter(isUntouchedEmptyDefault)
+            .sorted { $0.createdAt < $1.createdAt }
+        guard !untouchedDefaults.isEmpty else { return 0 }
+
+        let hasPopulatedOrCustomTotal = totalNamedCounters.contains { !isUntouchedEmptyDefault($0) }
+        // If another populated/customized "Total" exists, prune all untouched empty "Total" duplicates.
+        // If all "Total" counters are untouched empty defaults, keep the oldest one and prune the rest.
+        let toDelete: [Counter] = hasPopulatedOrCustomTotal
+            ? untouchedDefaults
+            : Array(untouchedDefaults.dropFirst())
+
+        guard !toDelete.isEmpty else { return 0 }
+        let deletedIDs = Set(toDelete.map(\.id))
+        for dup in toDelete {
+            context.delete(dup)
+        }
+        try? context.save()
+        if let lastID = AppPreferences.lastActiveCounterID, deletedIDs.contains(lastID) {
+            AppPreferences.lastActiveCounterID = activeCounters(in: context).first?.id
+        }
+        return toDelete.count
+    }
+
     @discardableResult
     public static func logEntry(
         for counter: Counter,

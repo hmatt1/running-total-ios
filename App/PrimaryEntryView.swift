@@ -17,6 +17,7 @@ struct PrimaryEntryView: View {
 
     @State private var selectedCounterID: UUID?
     @State private var referenceDate: Date = Date()
+    @State private var storeRefreshToken: Int = 0
     @State private var keypad = KeypadEngine(allowsDecimal: true)
     @State private var selectedDate: Date = Date()
     @State private var isCustomDate: Bool = false
@@ -80,6 +81,8 @@ struct PrimaryEntryView: View {
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {
                 referenceDate = Date()
+                storeRefreshToken &+= 1
+                _ = RunningTotalStore.pruneDuplicateEmptyDefaultCounters(in: modelContext)
                 consumePendingDeepLink()
             }
         }
@@ -87,12 +90,14 @@ struct PrimaryEntryView: View {
             if activeCounters.isEmpty {
                 let created = RunningTotalStore.ensureDefaultCounterExists(in: modelContext)
                 selectCounter(created)
-            } else if let selected = selectedCounterID, !ids.contains(selected) {
-                if let first = activeCounters.first {
+            } else {
+                _ = RunningTotalStore.pruneDuplicateEmptyDefaultCounters(in: modelContext)
+                if let selected = selectedCounterID, !ids.contains(selected),
+                   let first = activeCounters.first {
                     selectCounter(first)
+                } else if let current = activeCounter {
+                    keypad.configure(allowsDecimal: current.decimalPrecision.allowsDecimalInput)
                 }
-            } else if let current = activeCounter {
-                keypad.configure(allowsDecimal: current.decimalPrecision.allowsDecimalInput)
             }
         }
         .sheet(isPresented: $isShowingSwitcher) {
@@ -105,12 +110,12 @@ struct PrimaryEntryView: View {
                 )
             )
         }
-        .sheet(isPresented: $isShowingHistory) {
+        .sheet(isPresented: $isShowingHistory, onDismiss: { storeRefreshToken &+= 1 }) {
             if let counter = activeCounter {
                 HistoryLedgerView(counter: counter)
             }
         }
-        .sheet(isPresented: $isShowingCounterSettings) {
+        .sheet(isPresented: $isShowingCounterSettings, onDismiss: { storeRefreshToken &+= 1 }) {
             if let counter = activeCounter {
                 CounterSettingsSheet(mode: .edit(counter))
             }
@@ -123,9 +128,18 @@ struct PrimaryEntryView: View {
 
     @ViewBuilder
     private func canvas(for counter: Counter) -> some View {
+        let _ = storeRefreshToken
         let accent = counter.accentColor.tint(for: colorScheme)
         let wash = counter.accentColor.backgroundWash(for: colorScheme)
-        let currentTotal = LedgerCalculator.currentTotal(for: counter, asOf: referenceDate)
+        let liveEntries = RunningTotalStore.fetchActiveEntries(for: counter.id, in: modelContext)
+            .map(EntryValue.init)
+        let currentTotal = LedgerCalculator.currentTotal(
+            entries: liveEntries,
+            cadence: counter.resetCadence,
+            weeklyStartDay: counter.weeklyStartDay,
+            monthlyStartDay: counter.monthlyStartDay,
+            asOf: referenceDate
+        )
         let progress = LedgerCalculator.targetProgress(total: currentTotal, target: counter.targetValue)
 
         ZStack {
@@ -533,6 +547,7 @@ struct PrimaryEntryView: View {
                 in: modelContext
             )
             Haptics.submissionSuccess()
+            storeRefreshToken &+= 1
             keypad.clear()
             draftNote = ""
             selectedDate = Date()
@@ -597,6 +612,7 @@ struct PrimaryEntryView: View {
         let descriptor = FetchDescriptor<LedgerEntry>(predicate: #Predicate { $0.id == entryID })
         if let entry = (try? modelContext.fetch(descriptor))?.first {
             RunningTotalStore.softDeleteEntry(entry, in: modelContext)
+            storeRefreshToken &+= 1
             Haptics.undoAction()
         }
     }
