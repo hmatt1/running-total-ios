@@ -215,17 +215,13 @@ struct CounterSettingsSheet: View {
     private func parsedPresets() -> [Decimal] {
         [preset1Text, preset2Text, preset3Text]
             .compactMap { raw -> Decimal? in
-                let cleaned = raw
-                    .trimmingCharacters(in: .whitespacesAndNewlines)
-                    .replacingOccurrences(of: "−", with: "-")
-                    .replacingOccurrences(of: "+", with: "")
-                guard let val = DecimalCodec.decode(cleaned), val != 0 else { return nil }
+                guard let val = DecimalCodec.parseSignedUserInput(raw), val != 0 else { return nil }
                 return val
             }
     }
 
     private func parsedTarget() -> Decimal? {
-        guard let val = DecimalCodec.decode(targetText), val > 0 else { return nil }
+        guard let val = DecimalCodec.parseUserInput(targetText), val > 0 else { return nil }
         return val
     }
 

@@ -16,6 +16,7 @@ struct PrimaryEntryView: View {
     @Binding var requestedCounterID: UUID?
 
     @State private var selectedCounterID: UUID?
+    @State private var referenceDate: Date = Date()
     @State private var keypad = KeypadEngine(allowsDecimal: true)
     @State private var selectedDate: Date = Date()
     @State private var isCustomDate: Bool = false
@@ -69,6 +70,7 @@ struct PrimaryEntryView: View {
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {
+                referenceDate = Date()
                 consumePendingDeepLink()
             }
         }
@@ -110,7 +112,7 @@ struct PrimaryEntryView: View {
     private func canvas(for counter: Counter) -> some View {
         let accent = counter.accentColor.tint(for: colorScheme)
         let wash = counter.accentColor.backgroundWash(for: colorScheme)
-        let currentTotal = LedgerCalculator.currentTotal(for: counter)
+        let currentTotal = LedgerCalculator.currentTotal(for: counter, asOf: referenceDate)
         let progress = LedgerCalculator.targetProgress(total: currentTotal, target: counter.targetValue)
 
         ZStack {
@@ -231,10 +233,14 @@ struct PrimaryEntryView: View {
                     }
 
                     if activeCounters.count >= 2 {
+                        let visibleCount = min(activeCounters.count, 7)
+                        let activeDot = activeCounters.count <= 7
+                            ? activeIndex
+                            : Int((Double(activeIndex) / Double(max(activeCounters.count - 1, 1))) * Double(visibleCount - 1))
                         HStack(spacing: 5) {
-                            ForEach(0..<activeCounters.count, id: \.self) { idx in
+                            ForEach(0..<visibleCount, id: \.self) { idx in
                                 Circle()
-                                    .fill(idx == activeIndex ? accent : Color.secondary.opacity(0.3))
+                                    .fill(idx == activeDot ? accent : Color.secondary.opacity(0.3))
                                     .frame(width: 5, height: 5)
                             }
                         }
@@ -306,7 +312,15 @@ struct PrimaryEntryView: View {
                     .foregroundStyle(accent)
                     .accessibilityIdentifier("active-input-display")
 
-                if let preview = keypad.previewTotal(from: currentTotal) {
+                let entryDate = isCustomDate ? selectedDate : referenceDate
+                let showCurrentPreview = ResetPeriodCalculator.isInCurrentPeriod(
+                    entryDate,
+                    cadence: counter.resetCadence,
+                    weeklyStartDay: counter.weeklyStartDay,
+                    monthlyStartDay: counter.monthlyStartDay,
+                    asOf: referenceDate
+                )
+                if showCurrentPreview, let preview = keypad.previewTotal(from: currentTotal) {
                     let previewString = DecimalFormatting.formatTotal(
                         preview,
                         precision: counter.decimalPrecision,
@@ -421,6 +435,9 @@ struct PrimaryEntryView: View {
                 )
                 .datePickerStyle(.graphical)
                 .padding(.horizontal)
+                .onChange(of: selectedDate) { _, _ in
+                    isCustomDate = true
+                }
 
                 if isCustomDate {
                     Button("Reset to Today") {
@@ -436,7 +453,6 @@ struct PrimaryEntryView: View {
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") {
-                        isCustomDate = !Calendar.current.isDateInToday(selectedDate)
                         isShowingDatePicker = false
                     }
                 }
@@ -445,10 +461,15 @@ struct PrimaryEntryView: View {
     }
 
     private var datePillLabel: String {
-        if !isCustomDate && Calendar.current.isDateInToday(selectedDate) {
+        if !isCustomDate {
             return "Today"
         }
         let formatter = DateFormatter()
+        if Calendar.current.isDateInToday(selectedDate) {
+            formatter.dateStyle = .none
+            formatter.timeStyle = .short
+            return "Today, \(formatter.string(from: selectedDate))"
+        }
         formatter.dateStyle = .medium
         formatter.timeStyle = .none
         return formatter.string(from: selectedDate)
@@ -477,7 +498,9 @@ struct PrimaryEntryView: View {
         guard let amount = keypad.parsedSignedDecimal, amount != 0 else {
             return
         }
-        let entryDate = isCustomDate ? selectedDate : Date()
+        let now = Date()
+        referenceDate = now
+        let entryDate = isCustomDate ? selectedDate : now
         do {
             let entry = try RunningTotalStore.logEntry(
                 for: counter,
@@ -589,6 +612,11 @@ struct PrimaryEntryView: View {
         AppPreferences.lastActiveCounterID = counter.id
         keypad.clear()
         keypad.configure(allowsDecimal: counter.decimalPrecision.allowsDecimalInput)
+        draftNote = ""
+        isEditingNote = false
+        isNoteFieldFocused = false
+        selectedDate = Date()
+        isCustomDate = false
         dismissUndoToastImmediately()
     }
 }

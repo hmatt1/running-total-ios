@@ -101,8 +101,14 @@ public struct KeypadEngine: Equatable, Sendable {
     }
 
     public var displayInputString: String {
+        displayInputString(locale: .current)
+    }
+
+    public func displayInputString(locale: Locale) -> String {
         guard !rawText.isEmpty else { return "" }
-        return "\(sign.symbol)\(rawText)"
+        let sep = locale.decimalSeparator ?? "."
+        let localized = sep == "." ? rawText : rawText.replacingOccurrences(of: ".", with: sep)
+        return "\(sign.symbol)\(localized)"
     }
 
     public func previewTotal(from currentTotal: Decimal) -> Decimal? {

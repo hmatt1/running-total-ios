@@ -75,30 +75,25 @@ struct EntryEditorSheet: View {
     }
 
     private func save() {
-        let cleaned = magnitudeText
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .replacingOccurrences(of: ",", with: "")
-        guard let unsigned = DecimalCodec.decode(cleaned), unsigned > 0 else {
+        guard let unsigned = DecimalCodec.parseUserInput(magnitudeText), unsigned > 0 else {
             errorMessage = "Enter a valid non-zero number."
             return
         }
         let signed = isNegative ? -unsigned : unsigned
 
         if !counter.allowNegativeTotals {
-            let otherEntries = counter.activeEntries
-                .filter { $0.id != entry.id }
-                .map(EntryValue.init)
-            if LedgerCalculator.wouldViolateNonNegative(
-                entries: otherEntries,
-                adding: signed,
-                at: timestamp,
+            if LedgerCalculator.wouldEditViolateNonNegative(
+                allEntries: counter.activeEntries.map(EntryValue.init),
+                editingID: entry.id,
+                newAmount: signed,
+                newTimestamp: timestamp,
                 allowNegativeTotals: false,
                 cadence: counter.resetCadence,
                 weeklyStartDay: counter.weeklyStartDay,
                 monthlyStartDay: counter.monthlyStartDay
             ) {
                 Haptics.negativeBlocked()
-                errorMessage = "This edit would make the period total negative."
+                errorMessage = "This edit would make a period total negative."
                 return
             }
         }

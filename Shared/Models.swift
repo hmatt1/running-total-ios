@@ -74,7 +74,40 @@ public enum DecimalCodec {
         guard let raw = string?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
             return nil
         }
-        return Decimal(string: raw, locale: posixLocale)
+        guard let val = Decimal(string: raw, locale: posixLocale), !val.isNaN else {
+            return nil
+        }
+        return val
+    }
+
+    /// Parses user-typed unsigned/signed decimal text respecting the given locale's decimal
+    /// and grouping separators (e.g., "12,50" and "1.234,50" in de_DE, "1,234.50" in en_US).
+    public static func parseUserInput(_ string: String?, locale: Locale = .current) -> Decimal? {
+        guard let raw = string?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
+            return nil
+        }
+        let decimalSep = locale.decimalSeparator ?? "."
+        let groupingSep = locale.groupingSeparator ?? (decimalSep == "," ? "." : ",")
+
+        var normalized = raw
+            .replacingOccurrences(of: "−", with: "-")
+            .replacingOccurrences(of: " ", with: "")
+            .replacingOccurrences(of: "\u{00A0}", with: "")
+
+        if !groupingSep.isEmpty && groupingSep != decimalSep {
+            normalized = normalized.replacingOccurrences(of: groupingSep, with: "")
+        }
+        if decimalSep != "." {
+            normalized = normalized.replacingOccurrences(of: decimalSep, with: ".")
+        }
+        if normalized.hasPrefix("+") {
+            normalized.removeFirst()
+        }
+        return decode(normalized)
+    }
+
+    public static func parseSignedUserInput(_ string: String?, locale: Locale = .current) -> Decimal? {
+        parseUserInput(string, locale: locale)
     }
 
     public static func encodeList(_ values: [Decimal]) -> String {

@@ -231,9 +231,74 @@ public enum LedgerCalculator {
         return (periodTotal + amount) < 0
     }
 
+    public static func wouldEditViolateNonNegative(
+        allEntries: [EntryValue],
+        editingID: UUID,
+        newAmount: Decimal,
+        newTimestamp: Date,
+        allowNegativeTotals: Bool,
+        cadence: ResetCadence,
+        weeklyStartDay: Int = 1,
+        monthlyStartDay: Int = 1,
+        calendar: Calendar = .current
+    ) -> Bool {
+        guard !allowNegativeTotals else { return false }
+        let original = allEntries.first(where: { $0.id == editingID })
+        let otherEntries = allEntries.filter { $0.id != editingID }
+
+        // Check destination period with the edited entry included
+        if wouldViolateNonNegative(
+            entries: otherEntries,
+            adding: newAmount,
+            at: newTimestamp,
+            allowNegativeTotals: false,
+            cadence: cadence,
+            weeklyStartDay: weeklyStartDay,
+            monthlyStartDay: monthlyStartDay,
+            calendar: calendar
+        ) {
+            return true
+        }
+
+        // If moving across reset periods, ensure the original period does not drop below 0
+        if let oldTimestamp = original?.timestamp, cadence != .never {
+            let oldPeriod = ResetPeriodCalculator.period(
+                for: oldTimestamp,
+                cadence: cadence,
+                weeklyStartDay: weeklyStartDay,
+                monthlyStartDay: monthlyStartDay,
+                calendar: calendar
+            )
+            let newPeriod = ResetPeriodCalculator.period(
+                for: newTimestamp,
+                cadence: cadence,
+                weeklyStartDay: weeklyStartDay,
+                monthlyStartDay: monthlyStartDay,
+                calendar: calendar
+            )
+            if oldPeriod.start != newPeriod.start {
+                let remainingOldTotal = currentTotal(
+                    entries: otherEntries,
+                    cadence: cadence,
+                    weeklyStartDay: weeklyStartDay,
+                    monthlyStartDay: monthlyStartDay,
+                    asOf: oldTimestamp,
+                    calendar: calendar
+                )
+                if remainingOldTotal < 0 {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
     public static func targetProgress(total: Decimal, target: Decimal?) -> Double? {
-        guard let target, target > 0 else { return nil }
+        guard let target, !target.isNaN, target > 0 else { return nil }
+        guard !total.isNaN, total > 0 else { return 0.0 }
+        if total >= target { return 1.0 }
         let ratio = NSDecimalNumber(decimal: total).doubleValue / NSDecimalNumber(decimal: target).doubleValue
+        guard ratio.isFinite else { return 0.0 }
         return min(max(ratio, 0.0), 1.0)
     }
 }

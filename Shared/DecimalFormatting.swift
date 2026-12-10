@@ -8,8 +8,9 @@ public enum DecimalFormatting {
         unitPosition: UnitPosition = .suffix,
         locale: Locale = .current
     ) -> String {
-        let isNegative = value < 0
-        let absVal = isNegative ? -value : value
+        let rounded = roundedForDisplay(value, precision: precision)
+        let isNegative = rounded < 0
+        let absVal = isNegative ? -rounded : rounded
         let numberString = formatNumber(absVal, precision: precision, locale: locale)
         let sign = isNegative ? "−" : ""
         return attachUnit(sign: sign, number: numberString, unitLabel: unitLabel, position: unitPosition)
@@ -22,20 +23,36 @@ public enum DecimalFormatting {
         unitPosition: UnitPosition = .suffix,
         locale: Locale = .current
     ) -> String {
+        let rounded = roundedForDisplay(value, precision: precision)
         let sign: String
         let absVal: Decimal
-        if value < 0 {
+        if rounded < 0 {
             sign = "−"
-            absVal = -value
-        } else if value > 0 {
+            absVal = -rounded
+        } else if rounded > 0 {
             sign = "+"
-            absVal = value
+            absVal = rounded
         } else {
             sign = ""
             absVal = 0
         }
         let numberString = formatNumber(absVal, precision: precision, locale: locale)
         return attachUnit(sign: sign, number: numberString, unitLabel: unitLabel, position: unitPosition)
+    }
+
+    private static func roundedForDisplay(_ value: Decimal, precision: DecimalPrecision) -> Decimal {
+        guard !value.isNaN else { return 0 }
+        let scale: Int
+        switch precision {
+        case .zero: scale = 0
+        case .one: scale = 1
+        case .two: scale = 2
+        case .auto: scale = 12
+        }
+        var input = value
+        var output = Decimal()
+        NSDecimalRound(&output, &input, scale, .plain)
+        return output == 0 ? 0 : output
     }
 
     public static func formatPreset(

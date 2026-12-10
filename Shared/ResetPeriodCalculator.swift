@@ -43,7 +43,7 @@ public enum ResetPeriodCalculator {
             let delta = (weekday - clampedStart + 7) % 7
             let start = calendar.date(byAdding: .day, value: -delta, to: dayStart) ?? dayStart
             let end = calendar.date(byAdding: .day, value: 7, to: start) ?? start.addingTimeInterval(7 * 86400)
-            return ResetPeriod(start: start, end: end, title: weekTitle(for: start, calendar: calendar))
+            return ResetPeriod(start: start, end: end, title: weekTitle(for: start, referenceNow: referenceNow, calendar: calendar))
 
         case .monthly:
             let clampedDay = min(max(monthlyStartDay, 1), 31)
@@ -124,23 +124,27 @@ public enum ResetPeriodCalculator {
         }
         let formatter = DateFormatter()
         formatter.calendar = calendar
+        formatter.timeZone = calendar.timeZone
         formatter.locale = calendar.locale ?? .current
         let sameYear = calendar.component(.year, from: start) == calendar.component(.year, from: referenceNow)
         formatter.dateFormat = sameYear ? "EEE, MMM d" : "MMM d, yyyy"
         return formatter.string(from: start)
     }
 
-    private static func weekTitle(for start: Date, calendar: Calendar) -> String {
+    private static func weekTitle(for start: Date, referenceNow: Date, calendar: Calendar) -> String {
         let formatter = DateFormatter()
         formatter.calendar = calendar
+        formatter.timeZone = calendar.timeZone
         formatter.locale = calendar.locale ?? .current
-        formatter.dateFormat = "MMM d"
+        let sameYear = calendar.component(.year, from: start) == calendar.component(.year, from: referenceNow)
+        formatter.dateFormat = sameYear ? "MMM d" : "MMM d, yyyy"
         return "Week of \(formatter.string(from: start))"
     }
 
     private static func monthTitle(for start: Date, clampedDay: Int, calendar: Calendar) -> String {
         let formatter = DateFormatter()
         formatter.calendar = calendar
+        formatter.timeZone = calendar.timeZone
         formatter.locale = calendar.locale ?? .current
         if clampedDay == 1 {
             formatter.dateFormat = "MMMM yyyy"

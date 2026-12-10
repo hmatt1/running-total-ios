@@ -116,7 +116,7 @@ public enum RunningTotalStore {
         in context: ModelContext,
         calendar: Calendar = .current
     ) throws -> LedgerEntry {
-        guard amount != 0 else {
+        guard !amount.isNaN, amount != 0 else {
             throw RunningTotalStoreError.zeroAmount
         }
         if LedgerCalculator.wouldViolateNonNegative(

@@ -110,14 +110,20 @@ public struct LogPresetWidgetIntent: AppIntent {
 
         let context = ModelContext(RunningTotalStore.sharedContainer)
         if let counter = RunningTotalStore.counter(with: uuid, in: context) {
-            _ = try? RunningTotalStore.logEntry(
-                for: counter,
-                amount: amount,
-                timestamp: Date(),
-                note: "",
-                in: context
-            )
-            Haptics.widgetTrigger()
+            do {
+                _ = try RunningTotalStore.logEntry(
+                    for: counter,
+                    amount: amount,
+                    timestamp: Date(),
+                    note: "",
+                    in: context
+                )
+                Haptics.widgetTrigger()
+            } catch RunningTotalStoreError.negativeTotalBlocked {
+                Haptics.negativeBlocked()
+            } catch {
+                // Ignore transient errors in widget extension
+            }
         }
         return .result()
     }
