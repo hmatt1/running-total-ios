@@ -1,0 +1,25 @@
+import AppIntents
+import Foundation
+
+public struct OpenTotalIntent: AppIntent {
+    public static var title: LocalizedStringResource = "Open Total"
+    public static var description = IntentDescription(
+        "Opens My Running Total directly to a chosen counter with the keypad active."
+    )
+    public static var openAppWhenRun: Bool = true
+
+    @Parameter(title: "Counter")
+    public var counter: CounterAppEntity
+
+    public init() {}
+
+    public init(counter: CounterAppEntity) {
+        self.counter = counter
+    }
+
+    public func perform() async throws -> some IntentResult {
+        AppPreferences.pendingDeepLinkCounterID = counter.id
+        AppPreferences.lastActiveCounterID = counter.id
+        return .result()
+    }
+}

@@ -1,0 +1,31 @@
+# Xcode
+build/
+DerivedData/
+*.pbxuser
+*.mode1v3
+*.mode2v3
+*.perspectivev3
+xcuserdata/
+*.xccheckout
+*.moved-aside
+*.hmap
+*.ipa
+*.dSYM.zip
+*.dSYM
+
+# Swift Package Manager
+.build/
+
+# XcodeGen Generated Projects
+*.xcodeproj/
+*.xcworkspace/
+
+# OS X
+.DS_Store
+
+# Python bytecode cache
+__pycache__/
+*.pyc
+
+# Tools/setup-signing.py output (never committed)
+.signing/

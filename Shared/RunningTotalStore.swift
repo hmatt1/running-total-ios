@@ -1,0 +1,196 @@
+import Foundation
+import SwiftData
+import WidgetKit
+
+public enum RunningTotalStoreError: Error, LocalizedError, Equatable {
+    case zeroAmount
+    case negativeTotalBlocked
+    case counterNotFound
+
+    public var errorDescription: String? {
+        switch self {
+        case .zeroAmount:
+            return "Enter a non-zero number."
+        case .negativeTotalBlocked:
+            return "Negative totals are disabled for this counter."
+        case .counterNotFound:
+            return "Counter not found."
+        }
+    }
+}
+
+public enum RunningTotalStore {
+    public static let schema = Schema([Counter.self, LedgerEntry.self])
+
+    public static let sharedContainer: ModelContainer = makeContainer(inMemory: false)
+
+    public static func makeContainer(inMemory: Bool = false) -> ModelContainer {
+        do {
+            if inMemory {
+                let config = ModelConfiguration(
+                    schema: schema,
+                    isStoredInMemoryOnly: true,
+                    cloudKitDatabase: .none
+                )
+                return try ModelContainer(for: schema, configurations: [config])
+            }
+
+            if let storeURL = AppGroup.storeURL {
+                let config = ModelConfiguration(
+                    schema: schema,
+                    url: storeURL,
+                    cloudKitDatabase: .private(AppGroup.cloudKitContainerIdentifier)
+                )
+                return try ModelContainer(for: schema, configurations: [config])
+            }
+
+            // Fallback when running without App Group entitlement (e.g. simulator unit tests)
+            let fallback = ModelConfiguration(
+                schema: schema,
+                isStoredInMemoryOnly: false,
+                cloudKitDatabase: .none
+            )
+            return try ModelContainer(for: schema, configurations: [fallback])
+        } catch {
+            // Last-resort local store without CloudKit so the app never crashes on launch
+            let localConfig = ModelConfiguration(
+                schema: schema,
+                isStoredInMemoryOnly: inMemory,
+                cloudKitDatabase: .none
+            )
+            do {
+                return try ModelContainer(for: schema, configurations: [localConfig])
+            } catch {
+                fatalError("Failed to initialize SwiftData ModelContainer: \(error)")
+            }
+        }
+    }
+
+    @discardableResult
+    public static func ensureDefaultCounterExists(in context: ModelContext) -> Counter {
+        let active = activeCounters(in: context)
+        if let first = active.first {
+            return first
+        }
+        let counter = Counter(name: "Total", sortOrder: 0)
+        context.insert(counter)
+        try? context.save()
+        reloadWidgets()
+        return counter
+    }
+
+    public static func activeCounters(in context: ModelContext) -> [Counter] {
+        let descriptor = FetchDescriptor<Counter>(
+            predicate: #Predicate { !$0.isArchived },
+            sortBy: [SortDescriptor(\.sortOrder, order: .forward), SortDescriptor(\.createdAt, order: .forward)]
+        )
+        return (try? context.fetch(descriptor)) ?? []
+    }
+
+    public static func archivedCounters(in context: ModelContext) -> [Counter] {
+        let descriptor = FetchDescriptor<Counter>(
+            predicate: #Predicate { $0.isArchived },
+            sortBy: [SortDescriptor(\.createdAt, order: .reverse)]
+        )
+        return (try? context.fetch(descriptor)) ?? []
+    }
+
+    public static func allCounters(in context: ModelContext) -> [Counter] {
+        let descriptor = FetchDescriptor<Counter>(
+            sortBy: [SortDescriptor(\.sortOrder, order: .forward), SortDescriptor(\.createdAt, order: .forward)]
+        )
+        return (try? context.fetch(descriptor)) ?? []
+    }
+
+    public static func counter(with id: UUID, in context: ModelContext) -> Counter? {
+        let descriptor = FetchDescriptor<Counter>(predicate: #Predicate { $0.id == id })
+        return (try? context.fetch(descriptor))?.first
+    }
+
+    @discardableResult
+    public static func logEntry(
+        for counter: Counter,
+        amount: Decimal,
+        timestamp: Date = Date(),
+        note: String = "",
+        in context: ModelContext,
+        calendar: Calendar = .current
+    ) throws -> LedgerEntry {
+        guard amount != 0 else {
+            throw RunningTotalStoreError.zeroAmount
+        }
+        if LedgerCalculator.wouldViolateNonNegative(
+            entries: counter.activeEntries.map(EntryValue.init),
+            adding: amount,
+            at: timestamp,
+            allowNegativeTotals: counter.allowNegativeTotals,
+            cadence: counter.resetCadence,
+            weeklyStartDay: counter.weeklyStartDay,
+            monthlyStartDay: counter.monthlyStartDay,
+            calendar: calendar
+        ) {
+            throw RunningTotalStoreError.negativeTotalBlocked
+        }
+
+        let entry = LedgerEntry(
+            amount: amount,
+            timestamp: timestamp,
+            note: note,
+            counter: counter
+        )
+        context.insert(entry)
+        if counter.entries == nil {
+            counter.entries = [entry]
+        } else {
+            counter.entries?.append(entry)
+        }
+        try context.save()
+        reloadWidgets()
+        return entry
+    }
+
+    public static func softDeleteEntry(_ entry: LedgerEntry, in context: ModelContext) {
+        entry.isDeleted = true
+        entry.deletedAt = Date()
+        entry.updatedAt = Date()
+        try? context.save()
+        reloadWidgets()
+    }
+
+    public static func restoreEntry(_ entry: LedgerEntry, in context: ModelContext) {
+        entry.isDeleted = false
+        entry.deletedAt = nil
+        entry.updatedAt = Date()
+        try? context.save()
+        reloadWidgets()
+    }
+
+    public static func archiveCounter(_ counter: Counter, in context: ModelContext) {
+        counter.isArchived = true
+        try? context.save()
+        ensureDefaultCounterExists(in: context)
+        reloadWidgets()
+    }
+
+    public static func unarchiveCounter(_ counter: Counter, in context: ModelContext) {
+        let nextOrder = (activeCounters(in: context).map(\.sortOrder).max() ?? -1) + 1
+        counter.isArchived = false
+        counter.sortOrder = nextOrder
+        try? context.save()
+        reloadWidgets()
+    }
+
+    public static func deleteCounter(_ counter: Counter, in context: ModelContext) {
+        context.delete(counter)
+        try? context.save()
+        ensureDefaultCounterExists(in: context)
+        reloadWidgets()
+    }
+
+    public static func reloadWidgets() {
+        WidgetCenter.shared.reloadAllTimelines()
+        #if canImport(WidgetKit)
+        ControlCenter.shared.reloadAllControls()
+        #endif
+    }
+}

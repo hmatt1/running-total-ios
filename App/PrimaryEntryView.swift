@@ -1,0 +1,603 @@
+import SwiftData
+import SwiftUI
+
+struct PrimaryEntryView: View {
+    @Environment(\.modelContext) private var modelContext
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
+
+    @Query(
+        filter: #Predicate<Counter> { !$0.isArchived },
+        sort: [SortDescriptor(\Counter.sortOrder, order: .forward), SortDescriptor(\Counter.createdAt, order: .forward)]
+    )
+    private var activeCounters: [Counter]
+
+    @Binding var requestedCounterID: UUID?
+
+    @State private var selectedCounterID: UUID?
+    @State private var keypad = KeypadEngine(allowsDecimal: true)
+    @State private var selectedDate: Date = Date()
+    @State private var isCustomDate: Bool = false
+    @State private var draftNote: String = ""
+    @State private var isEditingNote: Bool = false
+    @State private var isShowingDatePicker: Bool = false
+    @State private var isShowingSwitcher: Bool = false
+    @State private var isShowingHistory: Bool = false
+    @State private var isShowingCounterSettings: Bool = false
+
+    @State private var undoToast: UndoToastState?
+    @State private var undoDismissTask: Task<Void, Never>?
+    @State private var shakeTrigger: CGFloat = 0
+
+    @FocusState private var isNoteFieldFocused: Bool
+
+    private var activeCounter: Counter? {
+        if let id = selectedCounterID, let match = activeCounters.first(where: { $0.id == id }) {
+            return match
+        }
+        return activeCounters.first
+    }
+
+    private var activeIndex: Int {
+        guard let activeCounter else { return 0 }
+        return activeCounters.firstIndex(where: { $0.id == activeCounter.id }) ?? 0
+    }
+
+    var body: some View {
+        ZStack(alignment: .top) {
+            if let counter = activeCounter {
+                canvas(for: counter)
+            } else {
+                Color(.systemGroupedBackground)
+                    .ignoresSafeArea()
+                    .onAppear {
+                        let created = RunningTotalStore.ensureDefaultCounterExists(in: modelContext)
+                        selectCounter(created)
+                    }
+            }
+        }
+        .onAppear {
+            bootstrapInitialCounter()
+            consumePendingDeepLink()
+        }
+        .onChange(of: requestedCounterID) { _, newValue in
+            if let id = newValue {
+                switchToCounterID(id)
+                requestedCounterID = nil
+            }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active {
+                consumePendingDeepLink()
+            }
+        }
+        .onChange(of: activeCounters.map(\.id)) { _, _ in
+            if activeCounters.isEmpty {
+                let created = RunningTotalStore.ensureDefaultCounterExists(in: modelContext)
+                selectCounter(created)
+            } else if let current = activeCounter {
+                keypad.configure(allowsDecimal: current.decimalPrecision.allowsDecimalInput)
+            }
+        }
+        .sheet(isPresented: $isShowingSwitcher) {
+            CounterSwitcherSheet(
+                selectedCounterID: Binding(
+                    get: { activeCounter?.id },
+                    set: { id in
+                        if let id { switchToCounterID(id) }
+                    }
+                )
+            )
+        }
+        .sheet(isPresented: $isShowingHistory) {
+            if let counter = activeCounter {
+                HistoryLedgerView(counter: counter)
+            }
+        }
+        .sheet(isPresented: $isShowingCounterSettings) {
+            if let counter = activeCounter {
+                CounterSettingsSheet(mode: .edit(counter))
+            }
+        }
+        .sheet(isPresented: $isShowingDatePicker) {
+            datePickerSheet
+                .presentationDetents([.medium])
+        }
+    }
+
+    @ViewBuilder
+    private func canvas(for counter: Counter) -> some View {
+        let accent = counter.accentColor.tint(for: colorScheme)
+        let wash = counter.accentColor.backgroundWash(for: colorScheme)
+        let currentTotal = LedgerCalculator.currentTotal(for: counter)
+        let progress = LedgerCalculator.targetProgress(total: currentTotal, target: counter.targetValue)
+
+        ZStack {
+            Color(.systemGroupedBackground)
+                .ignoresSafeArea()
+            wash
+                .ignoresSafeArea()
+
+            VStack(spacing: 0) {
+                if let progress {
+                    targetProgressBar(progress: progress, accent: accent)
+                }
+
+                header(for: counter, accent: accent)
+
+                upperDisplayArea(for: counter, currentTotal: currentTotal, accent: accent)
+                    .contentShape(Rectangle())
+                    .gesture(canvasSwipeGesture)
+
+                if isEditingNote {
+                    noteEditorBar(accent: accent)
+                }
+
+                microToolbar(accent: accent)
+
+                if !isEditingNote {
+                    NumericKeypadView(
+                        allowsDecimal: counter.decimalPrecision.allowsDecimalInput,
+                        isNegative: keypad.sign == .negative,
+                        isSubmitEnabled: keypad.isSubmittable,
+                        accentColor: accent,
+                        submitForeground: counter.accentColor.buttonForeground(for: colorScheme),
+                        onDigit: { digit in
+                            dismissUndoToastImmediately()
+                            keypad.appendDigit(digit)
+                        },
+                        onDecimal: {
+                            dismissUndoToastImmediately()
+                            keypad.appendDecimalPoint()
+                        },
+                        onToggleSign: {
+                            dismissUndoToastImmediately()
+                            keypad.toggleSign()
+                        },
+                        onBackspace: {
+                            dismissUndoToastImmediately()
+                            keypad.backspace()
+                        },
+                        onClearAll: {
+                            dismissUndoToastImmediately()
+                            keypad.clear()
+                        },
+                        onSubmit: {
+                            submitEntry(for: counter)
+                        }
+                    )
+                }
+            }
+        }
+        .overlay(alignment: .bottom) {
+            if let toast = undoToast, !isEditingNote {
+                UndoToastView(toast: toast, accentColor: accent) {
+                    undoEntry(toast.entryID)
+                }
+                .padding(.bottom, 16)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .animation(reduceMotion ? .easeInOut(duration: 0.2) : .spring(response: 0.32, dampingFraction: 0.85), value: undoToast)
+        .onChange(of: counter.decimalPrecisionRaw) { _, _ in
+            keypad.configure(allowsDecimal: counter.decimalPrecision.allowsDecimalInput)
+        }
+    }
+
+    private func targetProgressBar(progress: Double, accent: Color) -> some View {
+        GeometryReader { geo in
+            ZStack(alignment: .leading) {
+                Rectangle()
+                    .fill(accent.opacity(0.15))
+                Rectangle()
+                    .fill(accent)
+                    .frame(width: geo.size.width * progress)
+                    .animation(reduceMotion ? .none : .easeOut(duration: 0.25), value: progress)
+            }
+        }
+        .frame(height: 3)
+        .accessibilityLabel("Target progress")
+        .accessibilityValue("\(Int((progress * 100).rounded())) percent")
+    }
+
+    private func header(for counter: Counter, accent: Color) -> some View {
+        HStack {
+            Button {
+                isShowingHistory = true
+            } label: {
+                Image(systemName: "clock.arrow.circlepath")
+                    .font(.body.weight(.medium))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 40, height: 40)
+            }
+            .accessibilityLabel("History")
+            .accessibilityIdentifier("open-history-button")
+
+            Spacer()
+
+            Button {
+                isShowingSwitcher = true
+            } label: {
+                VStack(spacing: 4) {
+                    HStack(spacing: 4) {
+                        Text(counter.name)
+                            .font(.headline.weight(.semibold))
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                        Image(systemName: "chevron.down")
+                            .font(.caption2.weight(.bold))
+                            .foregroundStyle(.secondary)
+                    }
+
+                    if activeCounters.count >= 2 {
+                        HStack(spacing: 5) {
+                            ForEach(0..<activeCounters.count, id: \.self) { idx in
+                                Circle()
+                                    .fill(idx == activeIndex ? accent : Color.secondary.opacity(0.3))
+                                    .frame(width: 5, height: 5)
+                            }
+                        }
+                    }
+                }
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Switch counter. Current counter: \(counter.name)")
+            .accessibilityIdentifier("counter-switcher-button")
+
+            Spacer()
+
+            Button {
+                isShowingCounterSettings = true
+            } label: {
+                Image(systemName: "slider.horizontal.3")
+                    .font(.body.weight(.medium))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 40, height: 40)
+            }
+            .accessibilityLabel("Counter settings")
+            .accessibilityIdentifier("counter-settings-button")
+        }
+        .padding(.horizontal, 12)
+        .padding(.top, 6)
+    }
+
+    private func upperDisplayArea(for counter: Counter, currentTotal: Decimal, accent: Color) -> some View {
+        let formattedTotal = DecimalFormatting.formatTotal(
+            currentTotal,
+            precision: counter.decimalPrecision,
+            unitLabel: counter.unitLabel,
+            unitPosition: counter.unitPosition
+        )
+
+        return VStack(spacing: 12) {
+            Spacer(minLength: 16)
+
+            Text(formattedTotal)
+                .font(.system(size: 64, weight: .semibold, design: .monospaced))
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.32)
+                .padding(.horizontal, 20)
+                .contentTransition(reduceMotion ? .opacity : .numericText(value: NSDecimalNumber(decimal: currentTotal).doubleValue))
+                .animation(reduceMotion ? .easeInOut(duration: 0.15) : .snappy(duration: 0.28), value: currentTotal)
+                .modifier(ShakeEffect(animatableData: shakeTrigger))
+                .accessibilityLabel("Current total")
+                .accessibilityValue(formattedTotal)
+                .accessibilityIdentifier("current-total-display")
+
+            activeInputLine(for: counter, currentTotal: currentTotal, accent: accent)
+                .frame(minHeight: 32)
+
+            Spacer(minLength: 12)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    @ViewBuilder
+    private func activeInputLine(for counter: Counter, currentTotal: Decimal, accent: Color) -> some View {
+        if keypad.isEmpty {
+            Text(" ")
+                .font(.system(.title3, design: .monospaced))
+        } else {
+            HStack(spacing: 10) {
+                Text(keypad.displayInputString)
+                    .font(.system(.title2, design: .monospaced).weight(.medium))
+                    .foregroundStyle(accent)
+                    .accessibilityIdentifier("active-input-display")
+
+                if let preview = keypad.previewTotal(from: currentTotal) {
+                    let previewString = DecimalFormatting.formatTotal(
+                        preview,
+                        precision: counter.decimalPrecision,
+                        unitLabel: counter.unitLabel,
+                        unitPosition: counter.unitPosition
+                    )
+                    Text("→ \(previewString)")
+                        .font(.system(.body, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.6)
+                        .accessibilityLabel("Resulting total \(previewString)")
+                        .accessibilityIdentifier("preview-total-display")
+                }
+            }
+            .padding(.horizontal, 20)
+        }
+    }
+
+    private func microToolbar(accent: Color) -> some View {
+        HStack(spacing: 10) {
+            Button {
+                isEditingNote = false
+                isNoteFieldFocused = false
+                isShowingDatePicker = true
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "calendar")
+                        .font(.caption.weight(.semibold))
+                    Text(datePillLabel)
+                        .font(.subheadline.weight(.medium))
+                        .lineLimit(1)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .background(
+                    isCustomDate ? accent.opacity(0.18) : Color(.secondarySystemGroupedBackground),
+                    in: Capsule()
+                )
+                .foregroundStyle(isCustomDate ? accent : .secondary)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Entry date: \(datePillLabel)")
+            .accessibilityIdentifier("date-pill-button")
+
+            Button {
+                isEditingNote = true
+                isNoteFieldFocused = true
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "note.text")
+                        .font(.caption.weight(.semibold))
+                    Text(draftNote.isEmpty ? "Note" : draftNote)
+                        .font(.subheadline.weight(.medium))
+                        .lineLimit(1)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .background(
+                    !draftNote.isEmpty ? accent.opacity(0.18) : Color(.secondarySystemGroupedBackground),
+                    in: Capsule()
+                )
+                .foregroundStyle(!draftNote.isEmpty ? accent : .secondary)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(draftNote.isEmpty ? "Add note" : "Note: \(draftNote)")
+            .accessibilityIdentifier("note-pill-button")
+
+            Spacer()
+        }
+        .padding(.horizontal, 16)
+        .padding(.bottom, 10)
+    }
+
+    private func noteEditorBar(accent: Color) -> some View {
+        HStack(spacing: 10) {
+            TextField("Optional note (up to 140 chars)", text: $draftNote)
+                .focused($isNoteFieldFocused)
+                .submitLabel(.done)
+                .onChange(of: draftNote) { _, newValue in
+                    if newValue.count > 140 {
+                        draftNote = String(newValue.prefix(140))
+                    }
+                }
+                .onSubmit {
+                    isNoteFieldFocused = false
+                    isEditingNote = false
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
+                .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12))
+                .accessibilityIdentifier("note-text-field")
+
+            Button("Done") {
+                isNoteFieldFocused = false
+                isEditingNote = false
+            }
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(accent)
+        }
+        .padding(.horizontal, 16)
+        .padding(.bottom, 8)
+    }
+
+    private var datePickerSheet: some View {
+        NavigationStack {
+            VStack(spacing: 12) {
+                DatePicker(
+                    "Entry Date & Time",
+                    selection: $selectedDate,
+                    displayedComponents: [.date, .hourAndMinute]
+                )
+                .datePickerStyle(.graphical)
+                .padding(.horizontal)
+
+                if isCustomDate {
+                    Button("Reset to Today") {
+                        selectedDate = Date()
+                        isCustomDate = false
+                        isShowingDatePicker = false
+                    }
+                    .font(.subheadline.weight(.medium))
+                }
+            }
+            .navigationTitle("Entry Date")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") {
+                        isCustomDate = !Calendar.current.isDateInToday(selectedDate)
+                        isShowingDatePicker = false
+                    }
+                }
+            }
+        }
+    }
+
+    private var datePillLabel: String {
+        if !isCustomDate && Calendar.current.isDateInToday(selectedDate) {
+            return "Today"
+        }
+        let formatter = DateFormatter()
+        formatter.dateStyle = .medium
+        formatter.timeStyle = .none
+        return formatter.string(from: selectedDate)
+    }
+
+    private var canvasSwipeGesture: some Gesture {
+        DragGesture(minimumDistance: 28, coordinateSpace: .local)
+            .onEnded { value in
+                let dx = value.translation.width
+                let dy = value.translation.height
+                if abs(dx) > abs(dy), abs(dx) > 40, activeCounters.count >= 2 {
+                    if dx < 0 {
+                        let next = (activeIndex + 1) % activeCounters.count
+                        selectCounter(activeCounters[next])
+                    } else {
+                        let prev = (activeIndex - 1 + activeCounters.count) % activeCounters.count
+                        selectCounter(activeCounters[prev])
+                    }
+                } else if dy < -48, abs(dy) > abs(dx) {
+                    isShowingHistory = true
+                }
+            }
+    }
+
+    private func submitEntry(for counter: Counter) {
+        guard let amount = keypad.parsedSignedDecimal, amount != 0 else {
+            return
+        }
+        let entryDate = isCustomDate ? selectedDate : Date()
+        do {
+            let entry = try RunningTotalStore.logEntry(
+                for: counter,
+                amount: amount,
+                timestamp: entryDate,
+                note: draftNote,
+                in: modelContext
+            )
+            Haptics.submissionSuccess()
+            keypad.clear()
+            draftNote = ""
+            selectedDate = Date()
+            isCustomDate = false
+
+            let formattedAmount = DecimalFormatting.formatSigned(
+                amount,
+                precision: counter.decimalPrecision,
+                unitLabel: counter.unitLabel,
+                unitPosition: counter.unitPosition
+            )
+            let inCurrentPeriod = ResetPeriodCalculator.isInCurrentPeriod(
+                entryDate,
+                cadence: counter.resetCadence,
+                weeklyStartDay: counter.weeklyStartDay,
+                monthlyStartDay: counter.monthlyStartDay
+            )
+            let message: String
+            if inCurrentPeriod {
+                message = "Logged \(formattedAmount)"
+            } else {
+                let df = DateFormatter()
+                df.dateStyle = .medium
+                df.timeStyle = .none
+                message = "Logged \(formattedAmount) on \(df.string(from: entryDate))"
+            }
+            showUndoToast(entryID: entry.id, message: message)
+        } catch RunningTotalStoreError.negativeTotalBlocked {
+            Haptics.negativeBlocked()
+            if !reduceMotion {
+                withAnimation(.default) {
+                    shakeTrigger += 1
+                }
+            }
+        } catch {
+            Haptics.negativeBlocked()
+        }
+    }
+
+    private func showUndoToast(entryID: UUID, message: String) {
+        undoDismissTask?.cancel()
+        undoToast = UndoToastState(entryID: entryID, message: message)
+        undoDismissTask = Task {
+            try? await Task.sleep(for: .seconds(4))
+            if !Task.isCancelled {
+                await MainActor.run {
+                    undoToast = nil
+                }
+            }
+        }
+    }
+
+    private func dismissUndoToastImmediately() {
+        guard undoToast != nil else { return }
+        undoDismissTask?.cancel()
+        undoToast = nil
+    }
+
+    private func undoEntry(_ entryID: UUID) {
+        undoDismissTask?.cancel()
+        undoToast = nil
+        let descriptor = FetchDescriptor<LedgerEntry>(predicate: #Predicate { $0.id == entryID })
+        if let entry = (try? modelContext.fetch(descriptor))?.first {
+            RunningTotalStore.softDeleteEntry(entry, in: modelContext)
+            Haptics.undoAction()
+        }
+    }
+
+    private func bootstrapInitialCounter() {
+        if activeCounters.isEmpty {
+            let created = RunningTotalStore.ensureDefaultCounterExists(in: modelContext)
+            selectCounter(created)
+            return
+        }
+        if selectedCounterID == nil {
+            if let lastID = AppPreferences.lastActiveCounterID,
+               let match = activeCounters.first(where: { $0.id == lastID }) {
+                selectCounter(match)
+            } else if let first = activeCounters.first {
+                selectCounter(first)
+            }
+        }
+    }
+
+    private func consumePendingDeepLink() {
+        if let pending = AppPreferences.pendingDeepLinkCounterID {
+            AppPreferences.pendingDeepLinkCounterID = nil
+            switchToCounterID(pending)
+        }
+    }
+
+    private func switchToCounterID(_ id: UUID) {
+        if let match = activeCounters.first(where: { $0.id == id }) {
+            selectCounter(match)
+        }
+    }
+
+    private func selectCounter(_ counter: Counter) {
+        selectedCounterID = counter.id
+        AppPreferences.lastActiveCounterID = counter.id
+        keypad.clear()
+        keypad.configure(allowsDecimal: counter.decimalPrecision.allowsDecimalInput)
+        dismissUndoToastImmediately()
+    }
+}
+
+private struct ShakeEffect: GeometryEffect {
+    var animatableData: CGFloat
+
+    func effectValue(size: CGSize) -> ProjectionTransform {
+        let translation = 10 * sin(animatableData * .pi * 3)
+        return ProjectionTransform(CGAffineTransform(translationX: translation, y: 0))
+    }
+}

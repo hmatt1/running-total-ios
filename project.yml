@@ -1,0 +1,143 @@
+name: MyRunningTotal
+options:
+  bundleIdPrefix: com.hmatt1
+  developmentLanguage: en
+  deploymentTarget:
+    iOS: "27.0"
+targets:
+  MyRunningTotal:
+    type: application
+    platform: iOS
+    deploymentTarget: "27.0"
+    sources: [App, Shared]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.hmatt1.myrunningtotal
+        DEVELOPMENT_TEAM: FHMS65N3XS
+        CODE_SIGN_STYLE: Automatic
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        TARGETED_DEVICE_FAMILY: "1,2"
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        SWIFT_VERSION: "5.0"
+        MARKETING_VERSION: "1.0.0"
+        CURRENT_PROJECT_VERSION: "1"
+        CODE_SIGN_ENTITLEMENTS: App/MyRunningTotal.entitlements
+      configs:
+        Release:
+          CODE_SIGN_IDENTITY: "Apple Distribution"
+          CODE_SIGN_STYLE: Manual
+          PROVISIONING_PROFILE_SPECIFIER: "My Running Total App Store"
+    info:
+      path: App/Info.plist
+      properties:
+        CFBundleDisplayName: My Running Total
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        UILaunchScreen: {}
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+          UISceneConfigurations: {}
+        ITSAppUsesNonExemptEncryption: false
+        UIBackgroundModes:
+          - remote-notification
+        CFBundleURLTypes:
+          - CFBundleURLName: com.hmatt1.myrunningtotal
+            CFBundleURLSchemes:
+              - myrunningtotal
+        INAlternativeAppNames:
+          - INAlternativeAppName: Running Total
+            INAlternativeAppNamePronunciationHint: Running Total
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+    dependencies:
+      - target: MyRunningTotalWidget
+        embed: true
+      - sdk: SwiftUI.framework
+      - sdk: SwiftData.framework
+      - sdk: WidgetKit.framework
+      - sdk: AppIntents.framework
+      - sdk: CloudKit.framework
+    scheme:
+      testTargets:
+        - RunningTotalLogicTests
+        - RunningTotalScreenshotsUITests
+
+  MyRunningTotalWidget:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "27.0"
+    sources: [Widget, Shared]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.hmatt1.myrunningtotal.Widget
+        DEVELOPMENT_TEAM: FHMS65N3XS
+        CODE_SIGN_STYLE: Automatic
+        SKIP_INSTALL: "YES"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SWIFT_VERSION: "5.0"
+        MARKETING_VERSION: "1.0.0"
+        CURRENT_PROJECT_VERSION: "1"
+        CODE_SIGN_ENTITLEMENTS: Widget/MyRunningTotalWidget.entitlements
+      configs:
+        Release:
+          CODE_SIGN_IDENTITY: "Apple Distribution"
+          CODE_SIGN_STYLE: Manual
+          PROVISIONING_PROFILE_SPECIFIER: "My Running Total Widget App Store"
+    info:
+      path: Widget/Info.plist
+      properties:
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleDisplayName: My Running Total
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    dependencies:
+      - sdk: WidgetKit.framework
+      - sdk: SwiftUI.framework
+      - sdk: SwiftData.framework
+      - sdk: AppIntents.framework
+      - sdk: CloudKit.framework
+
+  RunningTotalLogicTests:
+    type: bundle.unit-test
+    platform: iOS
+    deploymentTarget: "27.0"
+    sources:
+      - RunningTotalLogicTests
+      - path: App
+        excludes:
+          - App.swift
+          - Assets.xcassets
+          - Info.plist
+          - "*.entitlements"
+      - Shared
+      - path: Widget
+        excludes:
+          - Widget.swift
+          - Info.plist
+          - "*.entitlements"
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.hmatt1.myrunningtotal.LogicTests
+        DEVELOPMENT_TEAM: FHMS65N3XS
+        CODE_SIGN_STYLE: Automatic
+        SWIFT_VERSION: "5.0"
+        GENERATE_INFOPLIST_FILE: YES
+
+  RunningTotalScreenshotsUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    deploymentTarget: "27.0"
+    sources: [RunningTotalScreenshots]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.hmatt1.myrunningtotal.ScreenshotsUITests
+        DEVELOPMENT_TEAM: FHMS65N3XS
+        CODE_SIGN_STYLE: Automatic
+        SWIFT_VERSION: "5.0"
+        GENERATE_INFOPLIST_FILE: YES
+    dependencies:
+      - target: MyRunningTotal

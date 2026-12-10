@@ -1,0 +1,258 @@
+import Foundation
+import SwiftData
+
+public enum UnitPosition: String, CaseIterable, Codable, Identifiable, Sendable {
+    case prefix
+    case suffix
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .prefix: return "Prefix"
+        case .suffix: return "Suffix"
+        }
+    }
+}
+
+public enum DecimalPrecision: String, CaseIterable, Codable, Identifiable, Sendable {
+    case zero
+    case one
+    case two
+    case auto
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .zero: return "0 (Whole)"
+        case .one: return "1"
+        case .two: return "2"
+        case .auto: return "Auto"
+        }
+    }
+
+    public var allowsDecimalInput: Bool {
+        self != .zero
+    }
+}
+
+public enum ResetCadence: String, CaseIterable, Codable, Identifiable, Sendable {
+    case never
+    case daily
+    case weekly
+    case monthly
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .never: return "Never"
+        case .daily: return "Daily"
+        case .weekly: return "Weekly"
+        case .monthly: return "Monthly"
+        }
+    }
+}
+
+public enum TotalTimeframe: String, CaseIterable, Codable, Sendable {
+    case currentPeriod
+    case today
+    case allTime
+}
+
+/// Exact base-10 string <-> Decimal conversion so CloudKit sync never loses precision to Double.
+public enum DecimalCodec {
+    private static let posixLocale = Locale(identifier: "en_US_POSIX")
+
+    public static func encode(_ value: Decimal) -> String {
+        var mutable = value
+        return NSDecimalString(&mutable, posixLocale)
+    }
+
+    public static func decode(_ string: String?) -> Decimal? {
+        guard let raw = string?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
+            return nil
+        }
+        return Decimal(string: raw, locale: posixLocale)
+    }
+
+    public static func encodeList(_ values: [Decimal]) -> String {
+        let strings = values.prefix(3).map { encode($0) }
+        guard let data = try? JSONEncoder().encode(strings),
+              let json = String(data: data, encoding: .utf8)
+        else {
+            return "[]"
+        }
+        return json
+    }
+
+    public static func decodeList(_ json: String) -> [Decimal] {
+        guard let data = json.data(using: .utf8),
+              let strings = try? JSONDecoder().decode([String].self, from: data)
+        else {
+            return []
+        }
+        return strings.compactMap { decode($0) }.prefix(3).map { $0 }
+    }
+}
+
+@Model
+public final class Counter {
+    public var id: UUID = UUID()
+    public var name: String = "Total"
+    public var unitLabel: String = ""
+    public var unitPositionRaw: String = UnitPosition.suffix.rawValue
+    public var decimalPrecisionRaw: String = DecimalPrecision.auto.rawValue
+    public var allowNegativeTotals: Bool = true
+    public var resetCadenceRaw: String = ResetCadence.never.rawValue
+    /// 1 = Sunday ... 7 = Saturday (Calendar.Component.weekday)
+    public var weeklyStartDay: Int = 1
+    /// 1...31, clamped to the last valid day in shorter months.
+    public var monthlyStartDay: Int = 1
+    public var targetValueString: String? = nil
+    public var accentColorRaw: String = AccentColorToken.slateBlue.rawValue
+    public var quickPresetsJSON: String = "[]"
+    public var sortOrder: Int = 0
+    public var isArchived: Bool = false
+    public var createdAt: Date = Date()
+
+    @Relationship(deleteRule: .cascade, inverse: \LedgerEntry.counter)
+    public var entries: [LedgerEntry]? = []
+
+    public init(
+        id: UUID = UUID(),
+        name: String = "Total",
+        unitLabel: String = "",
+        unitPosition: UnitPosition = .suffix,
+        decimalPrecision: DecimalPrecision = .auto,
+        allowNegativeTotals: Bool = true,
+        resetCadence: ResetCadence = .never,
+        weeklyStartDay: Int = 1,
+        monthlyStartDay: Int = 1,
+        targetValue: Decimal? = nil,
+        accentColor: AccentColorToken = .slateBlue,
+        quickPresets: [Decimal] = [],
+        sortOrder: Int = 0,
+        isArchived: Bool = false,
+        createdAt: Date = Date()
+    ) {
+        self.id = id
+        self.name = Counter.sanitizedName(name)
+        self.unitLabel = Counter.sanitizedUnit(unitLabel)
+        self.unitPositionRaw = unitPosition.rawValue
+        self.decimalPrecisionRaw = decimalPrecision.rawValue
+        self.allowNegativeTotals = allowNegativeTotals
+        self.resetCadenceRaw = resetCadence.rawValue
+        self.weeklyStartDay = min(max(weeklyStartDay, 1), 7)
+        self.monthlyStartDay = min(max(monthlyStartDay, 1), 31)
+        self.targetValueString = targetValue.flatMap { $0 > 0 ? DecimalCodec.encode($0) : nil }
+        self.accentColorRaw = accentColor.rawValue
+        self.quickPresetsJSON = DecimalCodec.encodeList(quickPresets)
+        self.sortOrder = sortOrder
+        self.isArchived = isArchived
+        self.createdAt = createdAt
+        self.entries = []
+    }
+
+    public static func sanitizedName(_ value: String) -> String {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { return "Total" }
+        return String(trimmed.prefix(40))
+    }
+
+    public static func sanitizedUnit(_ value: String) -> String {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        return String(trimmed.prefix(6))
+    }
+
+    public var unitPosition: UnitPosition {
+        get { UnitPosition(rawValue: unitPositionRaw) ?? .suffix }
+        set { unitPositionRaw = newValue.rawValue }
+    }
+
+    public var decimalPrecision: DecimalPrecision {
+        get { DecimalPrecision(rawValue: decimalPrecisionRaw) ?? .auto }
+        set { decimalPrecisionRaw = newValue.rawValue }
+    }
+
+    public var resetCadence: ResetCadence {
+        get { ResetCadence(rawValue: resetCadenceRaw) ?? .never }
+        set { resetCadenceRaw = newValue.rawValue }
+    }
+
+    public var accentColor: AccentColorToken {
+        get { AccentColorToken(rawValue: accentColorRaw) ?? .slateBlue }
+        set { accentColorRaw = newValue.rawValue }
+    }
+
+    public var targetValue: Decimal? {
+        get {
+            guard let val = DecimalCodec.decode(targetValueString), val > 0 else { return nil }
+            return val
+        }
+        set {
+            if let v = newValue, v > 0 {
+                targetValueString = DecimalCodec.encode(v)
+            } else {
+                targetValueString = nil
+            }
+        }
+    }
+
+    public var quickPresets: [Decimal] {
+        get { DecimalCodec.decodeList(quickPresetsJSON) }
+        set { quickPresetsJSON = DecimalCodec.encodeList(newValue) }
+    }
+
+    public var activeEntries: [LedgerEntry] {
+        (entries ?? []).filter { !$0.isDeleted }
+    }
+}
+
+@Model
+public final class LedgerEntry {
+    public var id: UUID = UUID()
+    public var amountString: String = "0"
+    public var timestamp: Date = Date()
+    public var note: String = ""
+    public var isDeleted: Bool = false
+    public var deletedAt: Date? = nil
+    public var createdAt: Date = Date()
+    public var updatedAt: Date = Date()
+    public var counter: Counter? = nil
+
+    public init(
+        id: UUID = UUID(),
+        amount: Decimal,
+        timestamp: Date = Date(),
+        note: String = "",
+        isDeleted: Bool = false,
+        deletedAt: Date? = nil,
+        createdAt: Date = Date(),
+        updatedAt: Date = Date(),
+        counter: Counter? = nil
+    ) {
+        self.id = id
+        self.amountString = DecimalCodec.encode(amount)
+        self.timestamp = timestamp
+        self.note = LedgerEntry.sanitizedNote(note)
+        self.isDeleted = isDeleted
+        self.deletedAt = deletedAt
+        self.createdAt = createdAt
+        self.updatedAt = updatedAt
+        self.counter = counter
+    }
+
+    public static func sanitizedNote(_ value: String) -> String {
+        String(value.trimmingCharacters(in: .whitespacesAndNewlines).prefix(140))
+    }
+
+    public var amount: Decimal {
+        get { DecimalCodec.decode(amountString) ?? 0 }
+        set {
+            amountString = DecimalCodec.encode(newValue)
+            updatedAt = Date()
+        }
+    }
+}

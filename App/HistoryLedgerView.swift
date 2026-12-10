@@ -1,0 +1,177 @@
+import SwiftData
+import SwiftUI
+
+struct HistoryLedgerView: View {
+    @Environment(\.modelContext) private var modelContext
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
+
+    let counter: Counter
+
+    @State private var editingEntry: LedgerEntry?
+    @State private var undoToast: UndoToastState?
+    @State private var undoDismissTask: Task<Void, Never>?
+
+    private var sections: [LedgerSectionSnapshot] {
+        LedgerCalculator.groupedHistory(
+            entries: counter.activeEntries.map(EntryValue.init),
+            cadence: counter.resetCadence,
+            weeklyStartDay: counter.weeklyStartDay,
+            monthlyStartDay: counter.monthlyStartDay
+        )
+    }
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if sections.isEmpty {
+                    ContentUnavailableView(
+                        "No Entries Yet",
+                        systemImage: "list.bullet.rectangle",
+                        description: Text("Logged additions and subtractions for \(counter.name) will appear here.")
+                    )
+                } else {
+                    List {
+                        ForEach(sections) { section in
+                            Section {
+                                ForEach(section.rows) { row in
+                                    Button {
+                                        if let match = counter.activeEntries.first(where: { $0.id == row.id }) {
+                                            editingEntry = match
+                                        }
+                                    } label: {
+                                        ledgerRow(row)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                                        Button(role: .destructive) {
+                                            deleteRow(row)
+                                        } label: {
+                                            Label("Delete", systemImage: "trash")
+                                        }
+                                    }
+                                }
+                            } header: {
+                                HStack {
+                                    Text(section.period.title)
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(.secondary)
+                                    Spacer()
+                                    Text(
+                                        DecimalFormatting.formatTotal(
+                                            section.closingSum,
+                                            precision: counter.decimalPrecision,
+                                            unitLabel: counter.unitLabel,
+                                            unitPosition: counter.unitPosition
+                                        )
+                                    )
+                                    .font(.system(.subheadline, design: .monospaced).weight(.semibold))
+                                    .foregroundStyle(.primary)
+                                }
+                            }
+                        }
+                    }
+                    .listStyle(.insetGrouped)
+                }
+            }
+            .navigationTitle("\(counter.name) History")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
+            .overlay(alignment: .bottom) {
+                if let toast = undoToast {
+                    UndoToastView(
+                        toast: toast,
+                        accentColor: counter.accentColor.tint(for: colorScheme)
+                    ) {
+                        undoDelete(toast.entryID)
+                    }
+                    .padding(.bottom, 16)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+            }
+            .animation(.easeInOut(duration: 0.2), value: undoToast)
+            .sheet(item: $editingEntry) { entry in
+                EntryEditorSheet(counter: counter, entry: entry)
+            }
+        }
+    }
+
+    private func ledgerRow(_ row: LedgerRowSnapshot) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(
+                    DecimalFormatting.formatSigned(
+                        row.amount,
+                        precision: counter.decimalPrecision,
+                        unitLabel: counter.unitLabel,
+                        unitPosition: counter.unitPosition
+                    )
+                )
+                .font(.system(.body, design: .monospaced).weight(.semibold))
+                .foregroundStyle(row.amount < 0 ? Color.secondary : Color.primary)
+
+                if !row.note.isEmpty {
+                    Text(row.note)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                }
+
+                Text(row.timestamp, format: .dateTime.month(.abbreviated).day().hour().minute())
+                    .font(.caption)
+                    .foregroundStyle(.tertiary)
+            }
+
+            Spacer()
+
+            Text(
+                DecimalFormatting.formatTotal(
+                    row.runningTotal,
+                    precision: counter.decimalPrecision,
+                    unitLabel: counter.unitLabel,
+                    unitPosition: counter.unitPosition
+                )
+            )
+            .font(.system(.subheadline, design: .monospaced))
+            .foregroundStyle(.secondary)
+        }
+        .padding(.vertical, 2)
+    }
+
+    private func deleteRow(_ row: LedgerRowSnapshot) {
+        guard let entry = counter.activeEntries.first(where: { $0.id == row.id }) else { return }
+        RunningTotalStore.softDeleteEntry(entry, in: modelContext)
+        Haptics.undoAction()
+
+        undoDismissTask?.cancel()
+        let formatted = DecimalFormatting.formatSigned(
+            row.amount,
+            precision: counter.decimalPrecision,
+            unitLabel: counter.unitLabel,
+            unitPosition: counter.unitPosition
+        )
+        undoToast = UndoToastState(entryID: entry.id, message: "Deleted \(formatted)")
+        undoDismissTask = Task {
+            try? await Task.sleep(for: .seconds(4))
+            if !Task.isCancelled {
+                await MainActor.run {
+                    undoToast = nil
+                }
+            }
+        }
+    }
+
+    private func undoDelete(_ entryID: UUID) {
+        undoDismissTask?.cancel()
+        undoToast = nil
+        let descriptor = FetchDescriptor<LedgerEntry>(predicate: #Predicate { $0.id == entryID })
+        if let entry = (try? modelContext.fetch(descriptor))?.first {
+            RunningTotalStore.restoreEntry(entry, in: modelContext)
+            Haptics.undoAction()
+        }
+    }
+}

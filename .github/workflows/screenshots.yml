@@ -1,0 +1,88 @@
+name: Generate App Store Screenshots
+
+on:
+  workflow_dispatch:
+
+jobs:
+  screenshots:
+    name: Capture Screenshots
+    runs-on: xcode-27
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: brew install xcodegen
+
+      - name: Generate Xcode Project
+        run: xcodegen generate
+
+      - name: Boot Simulators
+        run: |
+          RESOLVED=$(python3 Tools/resolve-simulator.py)
+          echo "$RESOLVED" >> "$GITHUB_ENV"
+          eval "$RESOLVED"
+
+          IPHONE_UDID=$(xcrun simctl create "Screenshots-iPhone" "$IPHONE_TYPE" "$RUNTIME")
+          IPAD_UDID=$(xcrun simctl create "Screenshots-iPad" "$IPAD_TYPE" "$RUNTIME")
+          xcrun simctl boot "$IPHONE_UDID"
+          xcrun simctl boot "$IPAD_UDID"
+
+          echo "IPHONE_UDID=$IPHONE_UDID" >> "$GITHUB_ENV"
+          echo "IPAD_UDID=$IPAD_UDID" >> "$GITHUB_ENV"
+
+      - name: Capture iPhone Screenshots
+        run: |
+          xcodebuild test \
+            -project MyRunningTotal.xcodeproj \
+            -scheme MyRunningTotal \
+            -destination "platform=iOS Simulator,id=$IPHONE_UDID" \
+            -resultBundlePath iphone.xcresult \
+            -only-testing:RunningTotalScreenshotsUITests
+
+      - name: Capture iPad Screenshots
+        run: |
+          xcodebuild test \
+            -project MyRunningTotal.xcodeproj \
+            -scheme MyRunningTotal \
+            -destination "platform=iOS Simulator,id=$IPAD_UDID" \
+            -resultBundlePath ipad.xcresult \
+            -only-testing:RunningTotalScreenshotsUITests
+
+      - name: Extract Screenshots
+        run: |
+          xcrun xcresulttool export attachments --path iphone.xcresult --output-path iphone-export
+          xcrun xcresulttool export attachments --path ipad.xcresult --output-path ipad-export
+
+          python3 Tools/organize-screenshots.py iphone-export screenshots/iphone
+          python3 Tools/organize-screenshots.py ipad-export screenshots/ipad
+
+      - name: Zip Screenshots
+        run: zip -r screenshots.zip screenshots
+
+      - name: Upload Screenshots Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: screenshots
+          path: screenshots.zip
+
+      - name: Create Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: screenshots-run-${{ github.run_number }}
+          name: "Screenshots (run ${{ github.run_number }})"
+          prerelease: true
+          files: screenshots.zip
+
+      - name: Shutdown and Remove Simulators
+        if: always()
+        run: |
+          for udid in "$IPHONE_UDID" "$IPAD_UDID"; do
+            if [ -n "$udid" ]; then
+              xcrun simctl shutdown "$udid" || true
+              xcrun simctl delete "$udid" || true
+            fi
+          done
