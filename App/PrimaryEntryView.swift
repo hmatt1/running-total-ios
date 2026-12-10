@@ -81,7 +81,11 @@ struct PrimaryEntryView: View {
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {
-                referenceDate = Date()
+                let now = Date()
+                referenceDate = now
+                if !isCustomDate {
+                    selectedDate = now
+                }
                 storeRefreshToken &+= 1
                 _ = RunningTotalStore.pruneDuplicateEmptyDefaultCounters(in: modelContext)
                 consumePendingDeepLink()
@@ -394,6 +398,9 @@ struct PrimaryEntryView: View {
             Button {
                 isEditingNote = false
                 isNoteFieldFocused = false
+                if !isCustomDate {
+                    selectedDate = Date()
+                }
                 isShowingDatePicker = true
             } label: {
                 HStack(spacing: 6) {
