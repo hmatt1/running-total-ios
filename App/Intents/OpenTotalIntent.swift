@@ -11,6 +11,10 @@ public struct OpenTotalIntent: AppIntent {
     @Parameter(title: "Counter")
     public var counter: CounterAppEntity
 
+    public static var parameterSummary: some ParameterSummary {
+        Summary("Open \(\.$counter)")
+    }
+
     public init() {}
 
     public init(counter: CounterAppEntity) {

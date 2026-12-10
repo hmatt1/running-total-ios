@@ -15,6 +15,12 @@ public struct GetTotalIntent: AppIntent {
     @Parameter(title: "Timeframe", default: .currentPeriod)
     public var timeframe: TotalTimeframeAppEnum
 
+    public static var parameterSummary: some ParameterSummary {
+        Summary("Get total of \(\.$counter)") {
+            \.$timeframe
+        }
+    }
+
     public init() {}
 
     public init(counter: CounterAppEntity, timeframe: TotalTimeframeAppEnum = .currentPeriod) {

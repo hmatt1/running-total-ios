@@ -21,6 +21,13 @@ public struct SetTotalIntent: AppIntent {
     @Parameter(title: "Note")
     public var note: String?
 
+    public static var parameterSummary: some ParameterSummary {
+        Summary("Set \(\.$counter) to \(\.$total)") {
+            \.$date
+            \.$note
+        }
+    }
+
     public init() {}
 
     public init(counter: CounterAppEntity, total: Double, date: Date? = nil, note: String? = nil) {

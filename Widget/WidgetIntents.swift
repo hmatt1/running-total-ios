@@ -83,6 +83,7 @@ public struct LogPresetWidgetIntent: AppIntent {
     public static var title: LocalizedStringResource = "Log Tap Amount"
     public static var description = IntentDescription("Logs a tap button amount to a counter silently.")
     public static var openAppWhenRun: Bool = false
+    public static var isDiscoverable: Bool = false
 
     @Parameter(title: "Counter ID")
     public var counterID: String
@@ -157,6 +158,7 @@ public struct OpenCounterControlIntent: AppIntent {
     public static var title: LocalizedStringResource = "Open Counter"
     public static var description = IntentDescription("Opens My Running Total directly to the chosen counter.")
     public static var openAppWhenRun: Bool = true
+    public static var isDiscoverable: Bool = false
 
     @Parameter(title: "Counter ID")
     public var counterID: String

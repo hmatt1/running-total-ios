@@ -13,14 +13,21 @@ public struct GetHistoryIntent: AppIntent {
     public var counter: CounterAppEntity
 
     @Parameter(title: "Start Date")
-    public var startDate: Date
+    public var startDate: Date?
 
     @Parameter(title: "End Date")
-    public var endDate: Date
+    public var endDate: Date?
+
+    public static var parameterSummary: some ParameterSummary {
+        Summary("Get history of \(\.$counter)") {
+            \.$startDate
+            \.$endDate
+        }
+    }
 
     public init() {}
 
-    public init(counter: CounterAppEntity, startDate: Date, endDate: Date) {
+    public init(counter: CounterAppEntity, startDate: Date? = nil, endDate: Date? = nil) {
         self.counter = counter
         self.startDate = startDate
         self.endDate = endDate
@@ -32,10 +39,13 @@ public struct GetHistoryIntent: AppIntent {
             throw RunningTotalStoreError.counterNotFound
         }
 
+        let resolvedEnd = endDate ?? Date()
+        let resolvedStart = startDate ?? (Calendar.current.date(byAdding: .day, value: -7, to: resolvedEnd) ?? resolvedEnd.addingTimeInterval(-7 * 86400))
+
         let matched = LedgerCalculator.entriesInDateRange(
             entries: model.activeEntries.map(EntryValue.init),
-            startDate: startDate,
-            endDate: endDate
+            startDate: resolvedStart,
+            endDate: resolvedEnd
         ).map {
             LedgerEntryAppEntity(
                 id: $0.id,

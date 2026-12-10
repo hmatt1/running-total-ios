@@ -12,7 +12,7 @@ public struct AddToTotalIntent: AppIntent {
     @Parameter(title: "Counter")
     public var counter: CounterAppEntity
 
-    @Parameter(title: "Amount")
+    @Parameter(title: "Amount", default: 1)
     public var amount: Double
 
     @Parameter(title: "Date")
@@ -20,6 +20,13 @@ public struct AddToTotalIntent: AppIntent {
 
     @Parameter(title: "Note")
     public var note: String?
+
+    public static var parameterSummary: some ParameterSummary {
+        Summary("Add \(\.$amount) to \(\.$counter)") {
+            \.$date
+            \.$note
+        }
+    }
 
     public init() {}
 
