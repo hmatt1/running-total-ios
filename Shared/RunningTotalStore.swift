@@ -150,7 +150,7 @@ public enum RunningTotalStore {
     }
 
     public static func softDeleteEntry(_ entry: LedgerEntry, in context: ModelContext) {
-        entry.isDeleted = true
+        entry.isSoftDeleted = true
         entry.deletedAt = Date()
         entry.updatedAt = Date()
         try? context.save()
@@ -158,7 +158,7 @@ public enum RunningTotalStore {
     }
 
     public static func restoreEntry(_ entry: LedgerEntry, in context: ModelContext) {
-        entry.isDeleted = false
+        entry.isSoftDeleted = false
         entry.deletedAt = nil
         entry.updatedAt = Date()
         try? context.save()

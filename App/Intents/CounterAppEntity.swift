@@ -102,7 +102,7 @@ public struct LedgerEntryAppEntityQuery: EntityQuery {
 
     public func entities(for identifiers: [UUID]) async throws -> [LedgerEntryAppEntity] {
         let context = ModelContext(RunningTotalStore.sharedContainer)
-        let descriptor = FetchDescriptor<LedgerEntry>(predicate: #Predicate { !$0.isDeleted })
+        let descriptor = FetchDescriptor<LedgerEntry>(predicate: #Predicate { !$0.isSoftDeleted })
         let all = (try? context.fetch(descriptor)) ?? []
         let idSet = Set(identifiers)
         return all

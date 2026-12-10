@@ -206,7 +206,7 @@ public final class Counter {
     }
 
     public var activeEntries: [LedgerEntry] {
-        (entries ?? []).filter { !$0.isDeleted }
+        (entries ?? []).filter { !$0.isSoftDeleted }
     }
 }
 
@@ -216,7 +216,7 @@ public final class LedgerEntry {
     public var amountString: String = "0"
     public var timestamp: Date = Date()
     public var note: String = ""
-    public var isDeleted: Bool = false
+    public var isSoftDeleted: Bool = false
     public var deletedAt: Date? = nil
     public var createdAt: Date = Date()
     public var updatedAt: Date = Date()
@@ -227,7 +227,7 @@ public final class LedgerEntry {
         amount: Decimal,
         timestamp: Date = Date(),
         note: String = "",
-        isDeleted: Bool = false,
+        isSoftDeleted: Bool = false,
         deletedAt: Date? = nil,
         createdAt: Date = Date(),
         updatedAt: Date = Date(),
@@ -237,7 +237,7 @@ public final class LedgerEntry {
         self.amountString = DecimalCodec.encode(amount)
         self.timestamp = timestamp
         self.note = LedgerEntry.sanitizedNote(note)
-        self.isDeleted = isDeleted
+        self.isSoftDeleted = isSoftDeleted
         self.deletedAt = deletedAt
         self.createdAt = createdAt
         self.updatedAt = updatedAt
