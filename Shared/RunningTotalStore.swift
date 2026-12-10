@@ -166,9 +166,13 @@ public enum RunningTotalStore {
     }
 
     public static func archiveCounter(_ counter: Counter, in context: ModelContext) {
+        let archivedID = counter.id
         counter.isArchived = true
         try? context.save()
-        ensureDefaultCounterExists(in: context)
+        let fallback = ensureDefaultCounterExists(in: context)
+        if AppPreferences.lastActiveCounterID == archivedID {
+            AppPreferences.lastActiveCounterID = fallback.id
+        }
         reloadWidgets()
     }
 
@@ -181,9 +185,13 @@ public enum RunningTotalStore {
     }
 
     public static func deleteCounter(_ counter: Counter, in context: ModelContext) {
+        let deletedID = counter.id
         context.delete(counter)
         try? context.save()
-        ensureDefaultCounterExists(in: context)
+        let fallback = ensureDefaultCounterExists(in: context)
+        if AppPreferences.lastActiveCounterID == deletedID {
+            AppPreferences.lastActiveCounterID = fallback.id
+        }
         reloadWidgets()
     }
 

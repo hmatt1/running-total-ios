@@ -56,8 +56,11 @@ public enum WidgetSnapshotLoader {
         )
     }
 
-    public static func loadSingle(preferredID: UUID?, asOf: Date = Date()) -> CounterWidgetSnapshot {
-        let context = ModelContext(RunningTotalStore.sharedContainer)
+    public static func loadSingle(
+        preferredID: UUID?,
+        asOf: Date = Date(),
+        in context: ModelContext = ModelContext(RunningTotalStore.sharedContainer)
+    ) -> CounterWidgetSnapshot {
         let active = RunningTotalStore.activeCounters(in: context)
         if let preferredID, let match = active.first(where: { $0.id == preferredID }) {
             return makeSnapshot(from: match, asOf: asOf)
@@ -68,8 +71,11 @@ public enum WidgetSnapshotLoader {
         return .placeholder
     }
 
-    public static func loadMulti(preferredIDs: [UUID], asOf: Date = Date()) -> [CounterWidgetSnapshot] {
-        let context = ModelContext(RunningTotalStore.sharedContainer)
+    public static func loadMulti(
+        preferredIDs: [UUID],
+        asOf: Date = Date(),
+        in context: ModelContext = ModelContext(RunningTotalStore.sharedContainer)
+    ) -> [CounterWidgetSnapshot] {
         let active = RunningTotalStore.activeCounters(in: context)
         guard !active.isEmpty else { return [.placeholder] }
 

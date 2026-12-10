@@ -43,7 +43,10 @@ struct LogPresetControlWidget: ControlWidget {
             ControlWidgetButton(
                 action: LogPresetWidgetIntent(counterID: value.counterID, amount: value.presetAmount)
             ) {
-                Label("\(value.counterName) \(value.presetLabel)", systemImage: "plus.circle.fill")
+                Label(
+                    "\(value.counterName) \(value.presetLabel)",
+                    systemImage: value.presetAmount < 0 ? "minus.circle.fill" : "plus.circle.fill"
+                )
             }
         }
         .displayName("Quick Add Preset")

@@ -29,6 +29,9 @@ struct AppSettingsView: View {
                             Text(counter.name).tag(UUID?.some(counter.id))
                         }
                     }
+                    .onChange(of: selectedScopeID) { _, _ in
+                        exportedFileURL = nil
+                    }
 
                     Button {
                         prepareExport(format: .csv)
