@@ -51,7 +51,7 @@ public enum DecimalFormatting {
         }
         var input = value
         var output = Decimal()
-        NSDecimalRound(&output, &input, scale, .plain)
+        NSDecimalRound(&output, &input, scale, .bankers)
         return output == 0 ? 0 : output
     }
 
