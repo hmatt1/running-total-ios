@@ -217,6 +217,8 @@ public final class Counter {
     public var unitLabel: String = ""
     public var unitPositionRaw: String = UnitPosition.suffix.rawValue
     public var decimalPrecisionRaw: String = DecimalPrecision.auto.rawValue
+    public var showKeypad: Bool = false
+    public var allowSubtraction: Bool = false
     public var allowNegativeTotals: Bool = true
     public var resetCadenceRaw: String = ResetCadence.never.rawValue
     /// 1 = Sunday ... 7 = Saturday (Calendar.Component.weekday)
@@ -239,6 +241,8 @@ public final class Counter {
         unitLabel: String = "",
         unitPosition: UnitPosition = .suffix,
         decimalPrecision: DecimalPrecision = .auto,
+        showKeypad: Bool = false,
+        allowSubtraction: Bool = false,
         allowNegativeTotals: Bool = true,
         resetCadence: ResetCadence = .never,
         weeklyStartDay: Int = 1,
@@ -255,6 +259,8 @@ public final class Counter {
         self.unitLabel = Counter.sanitizedUnit(unitLabel)
         self.unitPositionRaw = unitPosition.rawValue
         self.decimalPrecisionRaw = decimalPrecision.rawValue
+        self.showKeypad = showKeypad
+        self.allowSubtraction = allowSubtraction
         self.allowNegativeTotals = allowNegativeTotals
         self.resetCadenceRaw = resetCadence.rawValue
         self.weeklyStartDay = min(max(weeklyStartDay, 1), 7)

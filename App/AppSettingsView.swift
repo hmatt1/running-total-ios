@@ -1,5 +1,6 @@
 import SwiftData
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct AppSettingsView: View {
     @Environment(\.modelContext) private var modelContext
@@ -10,7 +11,24 @@ struct AppSettingsView: View {
 
     @State private var hapticsEnabled: Bool = AppPreferences.hapticsEnabled
     @State private var selectedScopeID: UUID? = nil // nil = All Counters
-    @State private var exportedFileURL: URL?
+
+    private var targetCounters: [Counter] {
+        if let id = selectedScopeID, let match = allCounters.first(where: { $0.id == id }) {
+            return [match]
+        }
+        return allCounters
+    }
+
+    private var exportFilePrefix: String {
+        if let id = selectedScopeID, let match = allCounters.first(where: { $0.id == id }) {
+            let cleaned = match.name
+                .lowercased()
+                .replacingOccurrences(of: " ", with: "-")
+                .filter { $0.isLetter || $0.isNumber || $0 == "-" }
+            return cleaned.isEmpty ? "my-running-total" : cleaned
+        }
+        return "my-running-total-all"
+    }
 
     var body: some View {
         NavigationStack {
@@ -29,26 +47,19 @@ struct AppSettingsView: View {
                             Text(counter.name).tag(UUID?.some(counter.id))
                         }
                     }
-                    .onChange(of: selectedScopeID) { _, _ in
-                        exportedFileURL = nil
-                    }
 
-                    Button {
-                        prepareExport(format: .csv)
-                    } label: {
+                    ShareLink(
+                        item: CSVExportDocument(counters: targetCounters, filename: "\(exportFilePrefix).csv"),
+                        preview: SharePreview("\(exportFilePrefix).csv")
+                    ) {
                         Label("Export as CSV", systemImage: "tablecells")
                     }
 
-                    Button {
-                        prepareExport(format: .json)
-                    } label: {
+                    ShareLink(
+                        item: JSONExportDocument(counters: targetCounters, filename: "\(exportFilePrefix).json"),
+                        preview: SharePreview("\(exportFilePrefix).json")
+                    ) {
                         Label("Export as JSON", systemImage: "curlybraces")
-                    }
-
-                    if let exportedFileURL {
-                        ShareLink(item: exportedFileURL) {
-                            Label("Share \(exportedFileURL.lastPathComponent)", systemImage: "square.and.arrow.up")
-                        }
                     }
                 } header: {
                     Text("Export Data")
@@ -56,9 +67,31 @@ struct AppSettingsView: View {
                     Text("Exports include all non-deleted entries with exact base-10 decimal values.")
                 }
 
-                Section("Privacy & Sync") {
-                    LabeledContent("Storage", value: "On-Device + Private iCloud")
-                    LabeledContent("Analytics & Tracking", value: "None")
+                Section {
+                    tipRow(
+                        icon: "hand.tap",
+                        title: "Edit Tap Buttons",
+                        detail: "Press and hold +1 (or any tap button) to change its amount or add more buttons."
+                    )
+                    tipRow(
+                        icon: "circle.grid.3x3",
+                        title: "Keypad & Subtraction",
+                        detail: "Tap the minus or keypad icons above the button to show subtraction or type custom numbers."
+                    )
+                    tipRow(
+                        icon: "hand.draw",
+                        title: "Swipe Counters",
+                        detail: "Swipe left or right on the total to glide between your counters."
+                    )
+                    tipRow(
+                        icon: "equal.circle",
+                        title: "Set Total Checkpoints",
+                        detail: "Press and hold the total or tap = in History to jump to a value without erasing past logs."
+                    )
+                } header: {
+                    Text("Tips")
+                } footer: {
+                    Text("Stored on-device and synced via private iCloud. Zero analytics or tracking.")
                 }
             }
             .navigationTitle("Settings")
@@ -71,43 +104,55 @@ struct AppSettingsView: View {
         }
     }
 
-    private enum ExportFormat {
-        case csv
-        case json
+    private func tipRow(icon: String, title: String, detail: String) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: icon)
+                .font(.body)
+                .foregroundStyle(.secondary)
+                .frame(width: 24)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.subheadline.weight(.medium))
+                Text(detail)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(.vertical, 2)
+    }
+}
+
+private struct CSVExportDocument: Transferable {
+    let csvData: Data
+    let filename: String
+
+    init(counters: [Counter], filename: String) {
+        self.csvData = Data(ExportEngine.makeCSV(counters: counters).utf8)
+        self.filename = filename
     }
 
-    private func prepareExport(format: ExportFormat) {
-        let targetCounters: [Counter]
-        let filePrefix: String
-        if let id = selectedScopeID, let match = allCounters.first(where: { $0.id == id }) {
-            targetCounters = [match]
-            filePrefix = match.name
-                .lowercased()
-                .replacingOccurrences(of: " ", with: "-")
-                .filter { $0.isLetter || $0.isNumber || $0 == "-" }
-        } else {
-            targetCounters = allCounters
-            filePrefix = "my-running-total-all"
+    static var transferRepresentation: some TransferRepresentation {
+        DataRepresentation(exportedContentType: .commaSeparatedText) { doc in
+            doc.csvData
         }
+        .suggestedFileName { $0.filename }
+    }
+}
 
-        let safePrefix = filePrefix.isEmpty ? "my-running-total" : filePrefix
-        let tempDir = FileManager.default.temporaryDirectory
+private struct JSONExportDocument: Transferable {
+    let jsonData: Data
+    let filename: String
 
-        do {
-            switch format {
-            case .csv:
-                let csv = ExportEngine.makeCSV(counters: targetCounters)
-                let url = tempDir.appendingPathComponent("\(safePrefix).csv")
-                try csv.write(to: url, atomically: true, encoding: .utf8)
-                exportedFileURL = url
-            case .json:
-                let data = try ExportEngine.makeJSON(counters: targetCounters)
-                let url = tempDir.appendingPathComponent("\(safePrefix).json")
-                try data.write(to: url, options: .atomic)
-                exportedFileURL = url
-            }
-        } catch {
-            exportedFileURL = nil
+    init(counters: [Counter], filename: String) {
+        self.jsonData = (try? ExportEngine.makeJSON(counters: counters)) ?? Data("[]".utf8)
+        self.filename = filename
+    }
+
+    static var transferRepresentation: some TransferRepresentation {
+        DataRepresentation(exportedContentType: .json) { doc in
+            doc.jsonData
         }
+        .suggestedFileName { $0.filename }
     }
 }

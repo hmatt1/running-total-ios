@@ -45,19 +45,18 @@ struct SmallCounterWidgetView: View {
 
             Spacer(minLength: 2)
 
-            if let firstPreset = counter.quickPresets.first {
-                Button(intent: LogPresetWidgetIntent(counterID: counter.id, amount: firstPreset)) {
-                    Text(DecimalFormatting.formatPreset(firstPreset, precision: counter.precision))
-                        .font(.system(.subheadline, design: .monospaced).weight(.semibold))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.55)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 7)
-                        .background(accent, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                        .foregroundStyle(counter.accentColor.buttonForeground(for: colorScheme))
-                }
-                .buttonStyle(.plain)
+            let primaryAmount = counter.quickPresets.first ?? Decimal(1)
+            Button(intent: LogPresetWidgetIntent(counterID: counter.id, amount: primaryAmount)) {
+                Text(DecimalFormatting.formatPreset(primaryAmount, precision: counter.precision))
+                    .font(.system(.subheadline, design: .monospaced).weight(.semibold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.55)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 7)
+                    .background(accent, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .foregroundStyle(counter.accentColor.buttonForeground(for: colorScheme))
             }
+            .buttonStyle(.plain)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
     }
@@ -78,8 +77,8 @@ struct MediumSingleCounterWidget: Widget {
                 }
                 .widgetURL(DeepLink.counterURL(entry.counter.id))
         }
-        .configurationDisplayName("Counter + Quick Presets")
-        .description("Shows one counter's total, target progress, and up to three quick-preset buttons.")
+        .configurationDisplayName("Counter + Tap Buttons")
+        .description("Shows one counter's total, target progress, and one-tap logging buttons.")
         .supportedFamilies([.systemMedium])
     }
 }
@@ -120,21 +119,22 @@ struct MediumSingleCounterWidgetView: View {
                 .lineLimit(1)
                 .minimumScaleFactor(0.45)
 
-            if !counter.quickPresets.isEmpty {
-                HStack(spacing: 8) {
-                    ForEach(Array(counter.quickPresets.prefix(3).enumerated()), id: \.offset) { _, preset in
-                        Button(intent: LogPresetWidgetIntent(counterID: counter.id, amount: preset)) {
-                            Text(DecimalFormatting.formatPreset(preset, precision: counter.precision))
-                                .font(.system(.subheadline, design: .monospaced).weight(.semibold))
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.55)
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 7)
-                                .background(accent, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                                .foregroundStyle(counter.accentColor.buttonForeground(for: colorScheme))
-                        }
-                        .buttonStyle(.plain)
+            let tapAmounts: [Decimal] = counter.quickPresets.isEmpty
+                ? [Decimal(1)]
+                : Array(counter.quickPresets.prefix(3))
+            HStack(spacing: 8) {
+                ForEach(Array(tapAmounts.enumerated()), id: \.offset) { _, amount in
+                    Button(intent: LogPresetWidgetIntent(counterID: counter.id, amount: amount)) {
+                        Text(DecimalFormatting.formatPreset(amount, precision: counter.precision))
+                            .font(.system(.subheadline, design: .monospaced).weight(.semibold))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.55)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 7)
+                            .background(accent, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            .foregroundStyle(counter.accentColor.buttonForeground(for: colorScheme))
                     }
+                    .buttonStyle(.plain)
                 }
             }
         }

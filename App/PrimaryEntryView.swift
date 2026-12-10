@@ -1,5 +1,6 @@
 import SwiftData
 import SwiftUI
+import UIKit
 
 struct PrimaryEntryView: View {
     @Environment(\.modelContext) private var modelContext
@@ -24,17 +25,30 @@ struct PrimaryEntryView: View {
     @State private var cachedEntries: [EntryValue] = []
     @State private var keypad = KeypadEngine(allowsDecimal: true)
     @State private var selectedDate: Date = Date()
+    @State private var draftDate: Date = Date()
     @State private var isCustomDate: Bool = false
     @State private var draftNote: String = ""
     @State private var isEditingNote: Bool = false
     @State private var isShowingDatePicker: Bool = false
+    private enum TapButtonAlertMode: Equatable {
+        case edit(index: Int)
+        case add
+    }
+
     @State private var isShowingSwitcher: Bool = false
     @State private var isShowingHistory: Bool = false
     @State private var isShowingCounterSettings: Bool = false
+    @State private var isShowingSetTotal: Bool = false
+    @State private var tapButtonAlertMode: TapButtonAlertMode?
+    @State private var tapButtonAmountText: String = ""
 
     @State private var undoToast: UndoToastState?
     @State private var undoDismissTask: Task<Void, Never>?
+    @State private var inlineErrorMessage: String?
+    @State private var errorDismissTask: Task<Void, Never>?
     @State private var shakeTrigger: CGFloat = 0
+
+    @ScaledMetric(relativeTo: .largeTitle) private var totalFontSize: CGFloat = 64
 
     @FocusState private var isNoteFieldFocused: Bool
 
@@ -51,16 +65,46 @@ struct PrimaryEntryView: View {
     }
 
     var body: some View {
-        ZStack(alignment: .top) {
-            if let counter = activeCounter {
-                canvas(for: counter)
-            } else {
-                Color(.systemGroupedBackground)
-                    .ignoresSafeArea()
-                    .onAppear {
-                        let created = RunningTotalStore.ensureDefaultCounterExists(in: modelContext)
-                        selectCounter(created)
+        NavigationStack {
+            ZStack(alignment: .top) {
+                if let counter = activeCounter {
+                    canvas(for: counter)
+                } else {
+                    Color(.systemGroupedBackground)
+                        .ignoresSafeArea()
+                        .onAppear {
+                            let created = RunningTotalStore.ensureDefaultCounterExists(in: modelContext)
+                            selectCounter(created)
+                        }
+                }
+            }
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                if let counter = activeCounter {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button {
+                            isShowingHistory = true
+                        } label: {
+                            Image(systemName: "clock.arrow.circlepath")
+                        }
+                        .accessibilityLabel("History")
+                        .accessibilityIdentifier("open-history-button")
                     }
+
+                    ToolbarItem(placement: .principal) {
+                        counterSwitcherTitle(for: counter, accent: counter.accentColor.tint(for: colorScheme))
+                    }
+
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button {
+                            isShowingCounterSettings = true
+                        } label: {
+                            Image(systemName: "slider.horizontal.3")
+                        }
+                        .accessibilityLabel("Counter settings")
+                        .accessibilityIdentifier("counter-settings-button")
+                    }
+                }
             }
         }
         .onAppear {
@@ -74,6 +118,7 @@ struct PrimaryEntryView: View {
         }
         .onDisappear {
             undoDismissTask?.cancel()
+            errorDismissTask?.cancel()
         }
         .onChange(of: requestedCounterID) { _, newValue in
             if let id = newValue {
@@ -141,7 +186,34 @@ struct PrimaryEntryView: View {
         }
         .sheet(isPresented: $isShowingDatePicker) {
             datePickerSheet
-                .presentationDetents([.medium])
+                .presentationDetents([.medium, .large])
+        }
+        .sheet(isPresented: $isShowingSetTotal, onDismiss: { reloadCachedEntries() }) {
+            if let counter = activeCounter {
+                SetTotalSheet(counter: counter)
+            }
+        }
+        .alert(
+            tapButtonAlertTitle,
+            isPresented: Binding(
+                get: { tapButtonAlertMode != nil },
+                set: { if !$0 { tapButtonAlertMode = nil } }
+            )
+        ) {
+            TextField("Amount (e.g. 8)", text: $tapButtonAmountText)
+                .keyboardType(
+                    activeCounter?.allowSubtraction == true
+                        ? .numbersAndPunctuation
+                        : (activeCounter?.decimalPrecision.allowsDecimalInput == false ? .numberPad : .decimalPad)
+                )
+            Button("Save") {
+                commitTapButtonAlert()
+            }
+            Button("Cancel", role: .cancel) {
+                tapButtonAlertMode = nil
+            }
+        } message: {
+            Text("Enter the amount this button logs with one tap.")
         }
     }
 
@@ -163,180 +235,394 @@ struct PrimaryEntryView: View {
                 .ignoresSafeArea()
             wash
                 .ignoresSafeArea()
+                .animation(reduceMotion ? .none : .easeInOut(duration: 0.22), value: counter.id)
 
             VStack(spacing: 0) {
-                if let progress {
-                    targetProgressBar(progress: progress, accent: accent)
-                }
-
                 if verticalSizeClass == .compact && !isEditingNote {
                     HStack(spacing: 12) {
                         VStack(spacing: 0) {
-                            header(for: counter, accent: accent)
-                            upperDisplayArea(for: counter, currentTotal: currentTotal, accent: accent)
-                                .contentShape(Rectangle())
-                                .gesture(canvasSwipeGesture)
-                            microToolbar(accent: accent)
+                            upperDisplaySection(for: counter, currentTotal: currentTotal, progress: progress, accent: accent)
+                            microToolbar(for: counter, accent: accent)
                         }
                         .frame(maxWidth: .infinity)
 
-                        keypadSection(for: counter, accent: accent)
+                        inputControls(for: counter, accent: accent)
                             .frame(maxWidth: .infinity)
                     }
                     .padding(.top, 4)
                 } else {
-                    header(for: counter, accent: accent)
-
-                    upperDisplayArea(for: counter, currentTotal: currentTotal, accent: accent)
-                        .contentShape(Rectangle())
-                        .gesture(canvasSwipeGesture)
+                    upperDisplaySection(for: counter, currentTotal: currentTotal, progress: progress, accent: accent)
 
                     if isEditingNote {
                         noteEditorBar(accent: accent)
                             .frame(maxWidth: 520)
                     }
 
-                    microToolbar(accent: accent)
+                    microToolbar(for: counter, accent: accent)
                         .frame(maxWidth: 520)
 
                     if !isEditingNote {
-                        keypadSection(for: counter, accent: accent)
+                        inputControls(for: counter, accent: accent)
                             .frame(maxWidth: 520)
                     }
                 }
             }
         }
-        .overlay(alignment: .top) {
+        .overlay(alignment: verticalSizeClass == .compact ? .bottom : .top) {
             if let toast = undoToast, !isEditingNote {
                 UndoToastView(toast: toast, accentColor: accent) {
                     undoEntry(toast.entryID)
                 }
                 .frame(maxWidth: 420)
-                .padding(.top, 56)
-                .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
+                .padding(verticalSizeClass == .compact ? .bottom : .top, verticalSizeClass == .compact ? 12 : 8)
+                .transition(reduceMotion ? .opacity : .move(edge: verticalSizeClass == .compact ? .bottom : .top).combined(with: .opacity))
             }
         }
         .animation(reduceMotion ? .easeInOut(duration: 0.2) : .spring(response: 0.32, dampingFraction: 0.85), value: undoToast)
         .onChange(of: counter.decimalPrecisionRaw) { _, _ in
             keypad.configure(allowsDecimal: counter.decimalPrecision.allowsDecimalInput)
         }
+        .onChange(of: counter.showKeypad) { _, isEnabled in
+            if !isEnabled {
+                keypad.clear()
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func upperDisplaySection(for counter: Counter, currentTotal: Decimal, progress: Double?, accent: Color) -> some View {
+        if activeCounters.count >= 2 {
+            TabView(
+                selection: Binding(
+                    get: { counter.id },
+                    set: { newID in
+                        if newID != counter.id {
+                            switchToCounterID(newID)
+                        }
+                    }
+                )
+            ) {
+                ForEach(activeCounters) { pageCounter in
+                    let isCurrent = pageCounter.id == counter.id
+                    let pageEntries = isCurrent
+                        ? cachedEntries
+                        : allActiveEntries.filter { $0.counter?.id == pageCounter.id }.map(EntryValue.init)
+                    let pageTotal = isCurrent
+                        ? currentTotal
+                        : LedgerCalculator.currentTotal(
+                            entries: pageEntries,
+                            cadence: pageCounter.resetCadence,
+                            weeklyStartDay: pageCounter.weeklyStartDay,
+                            monthlyStartDay: pageCounter.monthlyStartDay,
+                            asOf: referenceDate
+                        )
+                    let pageProgress = isCurrent
+                        ? progress
+                        : LedgerCalculator.targetProgress(total: pageTotal, target: pageCounter.targetValue)
+                    let pageAccent = pageCounter.accentColor.tint(for: colorScheme)
+
+                    upperDisplayArea(
+                        for: pageCounter,
+                        currentTotal: pageTotal,
+                        progress: pageProgress,
+                        accent: pageAccent,
+                        isEmptyCounter: pageEntries.isEmpty
+                    )
+                    .tag(pageCounter.id)
+                }
+            }
+            .tabViewStyle(.page(indexDisplayMode: .never))
+        } else {
+            upperDisplayArea(
+                for: counter,
+                currentTotal: currentTotal,
+                progress: progress,
+                accent: accent,
+                isEmptyCounter: cachedEntries.isEmpty
+            )
+        }
+    }
+
+    @ViewBuilder
+    private func inputControls(for counter: Counter, accent: Color) -> some View {
+        if counter.showKeypad {
+            keypadSection(for: counter, accent: accent)
+        } else {
+            simpleTapSection(for: counter, accent: accent)
+        }
+    }
+
+    private func simpleTapSection(for counter: Counter, accent: Color) -> some View {
+        let buttonHeight: CGFloat = verticalSizeClass == .compact ? 52 : 64
+        let configured = counter.quickPresets
+        let effectiveButtons: [Decimal] = configured.isEmpty ? [Decimal(1)] : configured
+        let positives = effectiveButtons.filter { $0 > 0 }
+        let negatives = effectiveButtons.filter { $0 < 0 }
+
+        return VStack(spacing: 8) {
+            if configured.isEmpty || (effectiveButtons.count == 1 && effectiveButtons[0] > 0) {
+                let step = effectiveButtons[0]
+                let addLabel = DecimalFormatting.formatPreset(step, precision: counter.decimalPrecision)
+                let subLabel = DecimalFormatting.formatPreset(-step, precision: counter.decimalPrecision)
+
+                HStack(spacing: 12) {
+                    if counter.allowSubtraction {
+                        Button {
+                            dismissUndoToastImmediately()
+                            clearInlineError()
+                            submitAmount(-step, for: counter)
+                        } label: {
+                            Text(subLabel)
+                                .font(.system(.title2, design: .monospaced).weight(.semibold))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.7)
+                                .frame(width: 96, height: buttonHeight)
+                                .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(.primary)
+                        .accessibilityLabel("Subtract \(DecimalCodec.encodeForUserInput(step))")
+                        .accessibilityIdentifier("simple-subtract-button")
+                    }
+
+                    Button {
+                        dismissUndoToastImmediately()
+                        clearInlineError()
+                        submitAmount(step, for: counter)
+                    } label: {
+                        Text(addLabel)
+                            .font(.system(.title2, design: .monospaced).weight(.semibold))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
+                            .frame(maxWidth: .infinity, height: buttonHeight)
+                            .background(accent, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(counter.accentColor.buttonForeground(for: colorScheme))
+                    .contextMenu {
+                        tapButtonContextMenu(for: counter, index: 0, currentAmount: step)
+                    }
+                    .accessibilityLabel("Add \(DecimalCodec.encodeForUserInput(step))")
+                    .accessibilityHint("Hold to change amount or add buttons")
+                    .accessibilityIdentifier("simple-add-button")
+                }
+            } else if !counter.allowSubtraction {
+                let shownPositives = positives.isEmpty ? [Decimal(1)] : positives
+                HStack(spacing: 10) {
+                    ForEach(Array(shownPositives.enumerated()), id: \.offset) { idx, amount in
+                        let label = DecimalFormatting.formatPreset(amount, precision: counter.decimalPrecision)
+                        let presetIndex = configured.firstIndex(of: amount) ?? idx
+                        Button {
+                            dismissUndoToastImmediately()
+                            clearInlineError()
+                            submitAmount(amount, for: counter)
+                        } label: {
+                            Text(label)
+                                .font(.system(.title2, design: .monospaced).weight(.semibold))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.65)
+                                .frame(maxWidth: .infinity, height: buttonHeight)
+                                .background(accent, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(counter.accentColor.buttonForeground(for: colorScheme))
+                        .contextMenu {
+                            tapButtonContextMenu(for: counter, index: presetIndex, currentAmount: amount)
+                        }
+                        .accessibilityLabel("Log \(label)")
+                        .accessibilityHint("Hold to change amount or add buttons")
+                        .accessibilityIdentifier(idx == 0 ? "simple-add-button" : "quick-preset-button-\(idx)")
+                    }
+                }
+            } else if !negatives.isEmpty {
+                let ordered = negatives + positives
+                HStack(spacing: 10) {
+                    ForEach(Array(ordered.enumerated()), id: \.offset) { idx, amount in
+                        let label = DecimalFormatting.formatPreset(amount, precision: counter.decimalPrecision)
+                        let isNeg = amount < 0
+                        let presetIndex = configured.firstIndex(of: amount) ?? idx
+                        Button {
+                            dismissUndoToastImmediately()
+                            clearInlineError()
+                            submitAmount(amount, for: counter)
+                        } label: {
+                            Text(label)
+                                .font(.system(.title2, design: .monospaced).weight(.semibold))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.65)
+                                .frame(maxWidth: .infinity, height: buttonHeight)
+                                .background(
+                                    isNeg ? Color(.tertiarySystemFill) : accent,
+                                    in: RoundedRectangle(cornerRadius: 20, style: .continuous)
+                                )
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(isNeg ? Color.primary : counter.accentColor.buttonForeground(for: colorScheme))
+                        .contextMenu {
+                            tapButtonContextMenu(for: counter, index: presetIndex, currentAmount: amount)
+                        }
+                        .accessibilityLabel("Log \(label)")
+                        .accessibilityHint("Hold to change amount or add buttons")
+                        .accessibilityIdentifier(isNeg ? "simple-subtract-button" : "quick-preset-button-\(idx)")
+                    }
+                }
+            } else {
+                HStack(spacing: 10) {
+                    ForEach(Array(positives.enumerated()), id: \.offset) { idx, amount in
+                        let label = DecimalFormatting.formatPreset(amount, precision: counter.decimalPrecision)
+                        let presetIndex = configured.firstIndex(of: amount) ?? idx
+                        Button {
+                            dismissUndoToastImmediately()
+                            clearInlineError()
+                            submitAmount(amount, for: counter)
+                        } label: {
+                            Text(label)
+                                .font(.system(.title2, design: .monospaced).weight(.semibold))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.65)
+                                .frame(maxWidth: .infinity, height: buttonHeight)
+                                .background(accent, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(counter.accentColor.buttonForeground(for: colorScheme))
+                        .contextMenu {
+                            tapButtonContextMenu(for: counter, index: presetIndex, currentAmount: amount)
+                        }
+                        .accessibilityLabel("Log \(label)")
+                        .accessibilityHint("Hold to change amount or add buttons")
+                        .accessibilityIdentifier(idx == 0 ? "simple-add-button" : "quick-preset-button-\(idx)")
+                    }
+                }
+
+                HStack(spacing: 10) {
+                    ForEach(Array(positives.enumerated()), id: \.offset) { _, amount in
+                        let subLabel = DecimalFormatting.formatPreset(-amount, precision: counter.decimalPrecision)
+                        Button {
+                            dismissUndoToastImmediately()
+                            clearInlineError()
+                            submitAmount(-amount, for: counter)
+                        } label: {
+                            Text(subLabel)
+                                .font(.system(.subheadline, design: .monospaced).weight(.semibold))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.7)
+                                .frame(maxWidth: .infinity, height: 44)
+                                .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(.primary)
+                        .accessibilityLabel("Subtract \(DecimalCodec.encodeForUserInput(amount))")
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.bottom, verticalSizeClass == .compact ? 8 : 16)
+    }
+
+    @ViewBuilder
+    private func tapButtonContextMenu(for counter: Counter, index: Int, currentAmount: Decimal) -> some View {
+        Button {
+            tapButtonAmountText = DecimalCodec.encodeForUserInput(currentAmount < 0 ? -currentAmount : currentAmount)
+            tapButtonAlertMode = .edit(index: index)
+        } label: {
+            Label("Change Amount…", systemImage: "pencil")
+        }
+
+        if counter.quickPresets.count < 3 {
+            Button {
+                tapButtonAmountText = ""
+                tapButtonAlertMode = .add
+            } label: {
+                Label("Add Button…", systemImage: "plus.circle")
+            }
+        }
+
+        if !counter.quickPresets.isEmpty {
+            Button(role: .destructive) {
+                removeTapButton(at: index, for: counter)
+            } label: {
+                Label(counter.quickPresets.count == 1 ? "Reset to +1" : "Remove Button", systemImage: "trash")
+            }
+        }
     }
 
     private func keypadSection(for counter: Counter, accent: Color) -> some View {
         NumericKeypadView(
             allowsDecimal: counter.decimalPrecision.allowsDecimalInput,
-            isNegative: keypad.sign == .negative,
+            allowSubtraction: counter.allowSubtraction,
+            hasInput: !keypad.isEmpty,
             isSubmitEnabled: keypad.isSubmittable,
             accentColor: accent,
             submitForeground: counter.accentColor.buttonForeground(for: colorScheme),
             onDigit: { digit in
                 dismissUndoToastImmediately()
+                clearInlineError()
                 keypad.appendDigit(digit)
             },
             onDecimal: {
                 dismissUndoToastImmediately()
+                clearInlineError()
                 keypad.appendDecimalPoint()
-            },
-            onToggleSign: {
-                dismissUndoToastImmediately()
-                keypad.toggleSign()
             },
             onBackspace: {
                 dismissUndoToastImmediately()
+                clearInlineError()
                 keypad.backspace()
             },
             onClearAll: {
                 dismissUndoToastImmediately()
+                clearInlineError()
                 keypad.clear()
             },
-            onSubmit: {
-                submitEntry(for: counter)
+            onAdd: {
+                submitEntry(for: counter, isSubtraction: false)
+            },
+            onSubtract: {
+                submitEntry(for: counter, isSubtraction: true)
             }
         )
     }
 
-    private func targetProgressBar(progress: Double, accent: Color) -> some View {
-        GeometryReader { geo in
-            ZStack(alignment: .leading) {
-                Rectangle()
-                    .fill(accent.opacity(0.15))
-                Rectangle()
-                    .fill(accent)
-                    .frame(width: geo.size.width * progress)
-                    .animation(reduceMotion ? .none : .easeOut(duration: 0.25), value: progress)
-            }
-        }
-        .frame(height: 3)
-        .accessibilityLabel("Target progress")
-        .accessibilityValue("\(Int((progress * 100).rounded())) percent")
-    }
+    private func counterSwitcherTitle(for counter: Counter, accent: Color) -> some View {
+        Button {
+            isShowingSwitcher = true
+        } label: {
+            VStack(spacing: 3) {
+                HStack(spacing: 4) {
+                    Text(counter.name)
+                        .font(.headline.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    Image(systemName: "chevron.down")
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(.secondary)
+                }
 
-    private func header(for counter: Counter, accent: Color) -> some View {
-        HStack {
-            Button {
-                isShowingHistory = true
-            } label: {
-                Image(systemName: "clock.arrow.circlepath")
-                    .font(.body.weight(.medium))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 40, height: 40)
-            }
-            .accessibilityLabel("History")
-            .accessibilityIdentifier("open-history-button")
-
-            Spacer()
-
-            Button {
-                isShowingSwitcher = true
-            } label: {
-                VStack(spacing: 4) {
-                    HStack(spacing: 4) {
-                        Text(counter.name)
-                            .font(.headline.weight(.semibold))
-                            .foregroundStyle(.primary)
-                            .lineLimit(1)
-                        Image(systemName: "chevron.down")
-                            .font(.caption2.weight(.bold))
-                            .foregroundStyle(.secondary)
-                    }
-
-                    if activeCounters.count >= 2 {
-                        let visibleCount = min(activeCounters.count, 7)
-                        let activeDot = activeCounters.count <= 7
-                            ? activeIndex
-                            : Int((Double(activeIndex) / Double(max(activeCounters.count - 1, 1))) * Double(visibleCount - 1))
-                        HStack(spacing: 5) {
-                            ForEach(0..<visibleCount, id: \.self) { idx in
-                                Circle()
-                                    .fill(idx == activeDot ? accent : Color.secondary.opacity(0.3))
-                                    .frame(width: 5, height: 5)
-                            }
+                if activeCounters.count >= 2 {
+                    let visibleCount = min(activeCounters.count, 7)
+                    let activeDot = activeCounters.count <= 7
+                        ? activeIndex
+                        : Int((Double(activeIndex) / Double(max(activeCounters.count - 1, 1))) * Double(visibleCount - 1))
+                    HStack(spacing: 5) {
+                        ForEach(0..<visibleCount, id: \.self) { idx in
+                            Circle()
+                                .fill(idx == activeDot ? accent : Color.secondary.opacity(0.3))
+                                .frame(width: 5, height: 5)
                         }
                     }
                 }
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Switch counter. Current counter: \(counter.name)")
-            .accessibilityIdentifier("counter-switcher-button")
-
-            Spacer()
-
-            Button {
-                isShowingCounterSettings = true
-            } label: {
-                Image(systemName: "slider.horizontal.3")
-                    .font(.body.weight(.medium))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 40, height: 40)
-            }
-            .accessibilityLabel("Counter settings")
-            .accessibilityIdentifier("counter-settings-button")
+            .frame(minHeight: 44)
+            .padding(.horizontal, 8)
+            .contentShape(Rectangle())
         }
-        .padding(.horizontal, 12)
-        .padding(.top, 6)
+        .buttonStyle(.plain)
+        .accessibilityLabel("Switch counter. Current counter: \(counter.name)")
+        .accessibilityIdentifier("counter-switcher-button")
     }
 
-    private func upperDisplayArea(for counter: Counter, currentTotal: Decimal, accent: Color) -> some View {
+    private func upperDisplayArea(for counter: Counter, currentTotal: Decimal, progress: Double?, accent: Color, isEmptyCounter: Bool) -> some View {
         let formattedTotal = DecimalFormatting.formatTotal(
             currentTotal,
             precision: counter.decimalPrecision,
@@ -344,11 +630,11 @@ struct PrimaryEntryView: View {
             unitPosition: counter.unitPosition
         )
 
-        return VStack(spacing: 12) {
-            Spacer(minLength: 16)
+        return VStack(spacing: 10) {
+            Spacer(minLength: 12)
 
             Text(formattedTotal)
-                .font(.system(size: 64, weight: .semibold, design: .monospaced))
+                .font(.system(size: min(totalFontSize, 84), weight: .semibold, design: .monospaced))
                 .foregroundStyle(.primary)
                 .lineLimit(1)
                 .minimumScaleFactor(0.32)
@@ -359,88 +645,194 @@ struct PrimaryEntryView: View {
                 .accessibilityLabel("Current total")
                 .accessibilityValue(formattedTotal)
                 .accessibilityIdentifier("current-total-display")
+                .contextMenu {
+                    Button {
+                        UIPasteboard.general.string = formattedTotal
+                    } label: {
+                        Label("Copy Total", systemImage: "doc.on.doc")
+                    }
 
-            activeInputLine(for: counter, currentTotal: currentTotal, accent: accent)
+                    Button {
+                        isShowingSetTotal = true
+                    } label: {
+                        Label("Set Current Total…", systemImage: "equal.circle")
+                    }
+                }
+
+            contextLine(for: counter, progress: progress, accent: accent)
+
+            activeInputLine(for: counter, currentTotal: currentTotal, accent: accent, isEmptyCounter: isEmptyCounter)
                 .frame(minHeight: 32)
 
-            Spacer(minLength: 12)
+            Spacer(minLength: 10)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     @ViewBuilder
-    private func activeInputLine(for counter: Counter, currentTotal: Decimal, accent: Color) -> some View {
-        if keypad.isEmpty {
-            Text(" ")
-                .font(.system(.title3, design: .monospaced))
-        } else {
-            HStack(spacing: 10) {
-                Text(keypad.displayInputString)
-                    .font(.system(.title2, design: .monospaced).weight(.medium))
-                    .foregroundStyle(accent)
-                    .accessibilityIdentifier("active-input-display")
+    private func contextLine(for counter: Counter, progress: Double?, accent: Color) -> some View {
+        let periodLabel: String? = {
+            switch counter.resetCadence {
+            case .never: return nil
+            case .daily: return "Today"
+            case .weekly: return "This Week"
+            case .monthly: return "This Month"
+            }
+        }()
 
-                let entryDate = isCustomDate ? selectedDate : referenceDate
-                let showCurrentPreview = ResetPeriodCalculator.isInCurrentPeriod(
-                    entryDate,
-                    cadence: counter.resetCadence,
-                    weeklyStartDay: counter.weeklyStartDay,
-                    monthlyStartDay: counter.monthlyStartDay,
-                    asOf: referenceDate
-                )
-                if showCurrentPreview, let delta = keypad.parsedSignedDecimal, delta != 0 {
-                    let preview: Decimal = isCustomDate
-                        ? LedgerCalculator.currentTotal(
-                            entries: cachedEntries + [EntryValue(id: UUID(), amount: delta, timestamp: entryDate, note: "")],
-                            cadence: counter.resetCadence,
-                            weeklyStartDay: counter.weeklyStartDay,
-                            monthlyStartDay: counter.monthlyStartDay,
-                            asOf: referenceDate
-                        )
-                        : (currentTotal + delta)
-                    let previewString = DecimalFormatting.formatTotal(
-                        preview,
-                        precision: counter.decimalPrecision,
-                        unitLabel: counter.unitLabel,
-                        unitPosition: counter.unitPosition
-                    )
-                    Text("→ \(previewString)")
-                        .font(.system(.body, design: .monospaced))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.6)
-                        .accessibilityLabel("Resulting total \(previewString)")
-                        .accessibilityIdentifier("preview-total-display")
+        let targetSummary: String? = {
+            guard let target = counter.targetValue, let progress else { return nil }
+            let formattedTarget = DecimalFormatting.formatTotal(
+                target,
+                precision: counter.decimalPrecision,
+                unitLabel: counter.unitLabel,
+                unitPosition: counter.unitPosition
+            )
+            let pct = Int((progress * 100).rounded())
+            return "\(pct)% of \(formattedTarget)"
+        }()
+
+        let parts = [periodLabel, targetSummary].compactMap { $0 }
+        if !parts.isEmpty {
+            VStack(spacing: 6) {
+                Text(parts.joined(separator: " · "))
+                    .font(.footnote.weight(.medium))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                    .accessibilityIdentifier("counter-context-label")
+
+                if let progress {
+                    GeometryReader { geo in
+                        ZStack(alignment: .leading) {
+                            Capsule()
+                                .fill(accent.opacity(0.18))
+                            Capsule()
+                                .fill(accent)
+                                .frame(width: geo.size.width * min(max(progress, 0), 1))
+                                .animation(reduceMotion ? .none : .easeOut(duration: 0.25), value: progress)
+                        }
+                    }
+                    .frame(width: 150, height: 4)
+                    .accessibilityLabel("Target progress")
+                    .accessibilityValue("\(Int((progress * 100).rounded())) percent")
                 }
             }
             .padding(.horizontal, 20)
         }
     }
 
-    private func microToolbar(accent: Color) -> some View {
-        HStack(spacing: 10) {
+    @ViewBuilder
+    private func activeInputLine(for counter: Counter, currentTotal: Decimal, accent: Color, isEmptyCounter: Bool) -> some View {
+        if let error = inlineErrorMessage {
+            Label(error, systemImage: "exclamationmark.circle.fill")
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(.red)
+                .lineLimit(2)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 20)
+                .accessibilityIdentifier("inline-error-label")
+        } else if !counter.showKeypad || keypad.isEmpty {
+            if isEmptyCounter && counter.id == activeCounter?.id {
+                let hint: String = {
+                    if counter.showKeypad {
+                        return counter.allowSubtraction
+                            ? "Enter a number, then tap + or −"
+                            : "Enter a number, then tap +"
+                    } else {
+                        let firstStep = counter.quickPresets.first(where: { $0 > 0 }) ?? Decimal(1)
+                        let stepLabel = DecimalFormatting.formatPreset(firstStep, precision: counter.decimalPrecision)
+                        return "Tap \(stepLabel) to count · Hold button to edit"
+                    }
+                }()
+                Text(hint)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 20)
+            } else {
+                Text(" ")
+                    .font(.system(.title3, design: .monospaced))
+            }
+        } else {
+            let sep = Locale.current.decimalSeparator ?? "."
+            let localizedMagnitude = sep == "." ? keypad.rawText : keypad.rawText.replacingOccurrences(of: ".", with: sep)
+            let displayText = counter.allowSubtraction ? localizedMagnitude : "+\(localizedMagnitude)"
+
+            HStack(spacing: 10) {
+                Text(displayText)
+                    .font(.system(.title2, design: .monospaced).weight(.medium))
+                    .foregroundStyle(accent)
+                    .accessibilityIdentifier("active-input-display")
+
+                if !counter.allowSubtraction, let delta = keypad.parsedUnsignedDecimal, delta != 0 {
+                    let entryDate = isCustomDate ? selectedDate : referenceDate
+                    let showCurrentPreview = ResetPeriodCalculator.isInCurrentPeriod(
+                        entryDate,
+                        cadence: counter.resetCadence,
+                        weeklyStartDay: counter.weeklyStartDay,
+                        monthlyStartDay: counter.monthlyStartDay,
+                        asOf: referenceDate
+                    )
+                    if showCurrentPreview {
+                        let preview: Decimal = isCustomDate
+                            ? LedgerCalculator.currentTotal(
+                                entries: cachedEntries + [EntryValue(id: UUID(), amount: delta, timestamp: entryDate, note: "")],
+                                cadence: counter.resetCadence,
+                                weeklyStartDay: counter.weeklyStartDay,
+                                monthlyStartDay: counter.monthlyStartDay,
+                                asOf: referenceDate
+                            )
+                            : (currentTotal + delta)
+                        let previewString = DecimalFormatting.formatTotal(
+                            preview,
+                            precision: counter.decimalPrecision,
+                            unitLabel: counter.unitLabel,
+                            unitPosition: counter.unitPosition
+                        )
+                        Text("→ \(previewString)")
+                            .font(.system(.body, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.6)
+                            .accessibilityLabel("Resulting total \(previewString)")
+                            .accessibilityIdentifier("preview-total-display")
+                    }
+                }
+            }
+            .padding(.horizontal, 20)
+        }
+    }
+
+    private func microToolbar(for counter: Counter, accent: Color) -> some View {
+        HStack(spacing: 6) {
             Button {
                 isEditingNote = false
                 isNoteFieldFocused = false
-                if !isCustomDate {
-                    selectedDate = Date()
-                }
+                draftDate = isCustomDate ? selectedDate : Date()
                 isShowingDatePicker = true
             } label: {
-                HStack(spacing: 6) {
+                if isCustomDate {
+                    HStack(spacing: 5) {
+                        Image(systemName: "calendar")
+                            .font(.caption.weight(.semibold))
+                        Text(datePillLabel)
+                            .font(.subheadline.weight(.medium))
+                            .lineLimit(1)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .background(accent.opacity(0.16), in: Capsule())
+                    .foregroundStyle(accent)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+                } else {
                     Image(systemName: "calendar")
-                        .font(.caption.weight(.semibold))
-                    Text(datePillLabel)
-                        .font(.subheadline.weight(.medium))
-                        .lineLimit(1)
+                        .font(.body.weight(.medium))
+                        .foregroundStyle(.secondary)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
                 }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-                .background(
-                    isCustomDate ? accent.opacity(0.18) : Color(.secondarySystemGroupedBackground),
-                    in: Capsule()
-                )
-                .foregroundStyle(isCustomDate ? accent : .secondary)
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Entry date: \(datePillLabel)")
@@ -449,56 +841,127 @@ struct PrimaryEntryView: View {
             Button {
                 isEditingNote = true
             } label: {
-                HStack(spacing: 6) {
+                if !draftNote.isEmpty {
+                    HStack(spacing: 5) {
+                        Image(systemName: "note.text")
+                            .font(.caption.weight(.semibold))
+                        Text(draftNote)
+                            .font(.subheadline.weight(.medium))
+                            .lineLimit(1)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .background(accent.opacity(0.16), in: Capsule())
+                    .foregroundStyle(accent)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+                } else {
                     Image(systemName: "note.text")
-                        .font(.caption.weight(.semibold))
-                    Text(draftNote.isEmpty ? "Note" : draftNote)
-                        .font(.subheadline.weight(.medium))
-                        .lineLimit(1)
+                        .font(.body.weight(.medium))
+                        .foregroundStyle(.secondary)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
                 }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-                .background(
-                    !draftNote.isEmpty ? accent.opacity(0.18) : Color(.secondarySystemGroupedBackground),
-                    in: Capsule()
-                )
-                .foregroundStyle(!draftNote.isEmpty ? accent : .secondary)
             }
             .buttonStyle(.plain)
             .accessibilityLabel(draftNote.isEmpty ? "Add note" : "Note: \(draftNote)")
             .accessibilityIdentifier("note-pill-button")
 
-            Spacer()
+            Spacer(minLength: 4)
+
+            if !isEditingNote {
+                HStack(spacing: 4) {
+                    Button {
+                        Haptics.keypadTap()
+                        counter.allowSubtraction.toggle()
+                        try? modelContext.save()
+                        RunningTotalStore.reloadWidgets()
+                    } label: {
+                        Image(systemName: counter.allowSubtraction ? "minus.circle.fill" : "minus.circle")
+                            .font(.body.weight(.medium))
+                            .foregroundStyle(counter.allowSubtraction ? accent : .secondary)
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Allow subtraction")
+                    .accessibilityValue(counter.allowSubtraction ? "On" : "Off")
+                    .accessibilityIdentifier("toggle-subtraction-button")
+
+                    Button {
+                        Haptics.keypadTap()
+                        counter.showKeypad.toggle()
+                        if !counter.showKeypad {
+                            keypad.clear()
+                        }
+                        try? modelContext.save()
+                        RunningTotalStore.reloadWidgets()
+                    } label: {
+                        Image(systemName: "circle.grid.3x3")
+                            .font(.body.weight(.medium))
+                            .foregroundStyle(counter.showKeypad ? accent : .secondary)
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Numeric keypad")
+                    .accessibilityValue(counter.showKeypad ? "Shown" : "Hidden")
+                    .accessibilityIdentifier("toggle-keypad-button")
+                }
+            }
         }
-        .padding(.horizontal, 16)
-        .padding(.bottom, 10)
+        .padding(.horizontal, 14)
+        .padding(.bottom, 6)
     }
 
     private func noteEditorBar(accent: Color) -> some View {
-        HStack(spacing: 10) {
-            TextField("Optional note (up to 140 chars)", text: $draftNote)
-                .focused($isNoteFieldFocused)
-                .submitLabel(.done)
-                .onChange(of: draftNote) { _, newValue in
-                    if newValue.count > 140 {
-                        draftNote = String(newValue.prefix(140))
+        VStack(alignment: .trailing, spacing: 4) {
+            HStack(spacing: 10) {
+                HStack(spacing: 6) {
+                    TextField("Add a note", text: $draftNote)
+                        .focused($isNoteFieldFocused)
+                        .submitLabel(.done)
+                        .onChange(of: draftNote) { _, newValue in
+                            if newValue.count > 140 {
+                                draftNote = String(newValue.prefix(140))
+                            }
+                        }
+                        .onSubmit {
+                            isNoteFieldFocused = false
+                            isEditingNote = false
+                        }
+                        .accessibilityIdentifier("note-text-field")
+
+                    if !draftNote.isEmpty {
+                        Button {
+                            draftNote = ""
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Clear note")
                     }
-                }
-                .onSubmit {
-                    isNoteFieldFocused = false
-                    isEditingNote = false
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 10)
                 .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12))
-                .accessibilityIdentifier("note-text-field")
 
-            Button("Done") {
-                isNoteFieldFocused = false
-                isEditingNote = false
+                Button("Done") {
+                    isNoteFieldFocused = false
+                    isEditingNote = false
+                }
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(accent)
+                .frame(minHeight: 44)
             }
-            .font(.subheadline.weight(.semibold))
-            .foregroundStyle(accent)
+
+            if draftNote.count >= 110 {
+                Text("\(140 - draftNote.count) characters remaining")
+                    .font(.caption)
+                    .foregroundStyle(draftNote.count >= 135 ? .orange : .secondary)
+                    .monospacedDigit()
+            }
         }
         .padding(.horizontal, 16)
         .padding(.bottom, 8)
@@ -514,35 +977,40 @@ struct PrimaryEntryView: View {
 
     private var datePickerSheet: some View {
         NavigationStack {
-            VStack(spacing: 12) {
-                DatePicker(
-                    "Entry Date & Time",
-                    selection: Binding(
-                        get: { selectedDate },
-                        set: { newDate in
-                            selectedDate = newDate
-                            isCustomDate = true
-                        }
-                    ),
-                    displayedComponents: [.date, .hourAndMinute]
-                )
-                .datePickerStyle(.graphical)
-                .padding(.horizontal)
+            ScrollView {
+                VStack(spacing: 12) {
+                    DatePicker(
+                        "Entry Date & Time",
+                        selection: $draftDate,
+                        displayedComponents: [.date, .hourAndMinute]
+                    )
+                    .datePickerStyle(.graphical)
+                    .padding(.horizontal)
 
-                if isCustomDate {
-                    Button("Reset to Today") {
-                        selectedDate = Date()
-                        isCustomDate = false
-                        isShowingDatePicker = false
+                    if isCustomDate || !Calendar.current.isDateInToday(draftDate) {
+                        Button("Reset to Today") {
+                            selectedDate = Date()
+                            isCustomDate = false
+                            isShowingDatePicker = false
+                        }
+                        .font(.subheadline.weight(.medium))
+                        .frame(minHeight: 44)
                     }
-                    .font(.subheadline.weight(.medium))
                 }
+                .padding(.bottom, 16)
             }
             .navigationTitle("Entry Date")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") {
+                        isShowingDatePicker = false
+                    }
+                }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") {
+                        selectedDate = draftDate
+                        isCustomDate = true
                         isShowingDatePicker = false
                     }
                 }
@@ -554,40 +1022,77 @@ struct PrimaryEntryView: View {
         if !isCustomDate {
             return "Today"
         }
-        let formatter = DateFormatter()
-        if Calendar.current.isDateInToday(selectedDate) {
-            formatter.dateStyle = .none
-            formatter.timeStyle = .short
-            return "Today, \(formatter.string(from: selectedDate))"
+        let cal = Calendar.current
+        if cal.isDateInToday(selectedDate) {
+            return selectedDate.formatted(date: .omitted, time: .shortened)
         }
-        formatter.dateStyle = .medium
-        formatter.timeStyle = .none
-        return formatter.string(from: selectedDate)
+        if cal.isDateInYesterday(selectedDate) {
+            return "Yesterday"
+        }
+        let sameYear = cal.component(.year, from: selectedDate) == cal.component(.year, from: referenceDate)
+        if sameYear {
+            return selectedDate.formatted(.dateTime.month(.abbreviated).day())
+        }
+        return selectedDate.formatted(date: .abbreviated, time: .omitted)
     }
 
-    private var canvasSwipeGesture: some Gesture {
-        DragGesture(minimumDistance: 28, coordinateSpace: .local)
-            .onEnded { value in
-                let dx = value.translation.width
-                let dy = value.translation.height
-                if abs(dx) > abs(dy), abs(dx) > 40, activeCounters.count >= 2 {
-                    if dx < 0 {
-                        let next = (activeIndex + 1) % activeCounters.count
-                        selectCounter(activeCounters[next])
-                    } else {
-                        let prev = (activeIndex - 1 + activeCounters.count) % activeCounters.count
-                        selectCounter(activeCounters[prev])
-                    }
-                } else if dy < -48, abs(dy) > abs(dx) {
-                    isShowingHistory = true
-                }
-            }
+    private var tapButtonAlertTitle: String {
+        switch tapButtonAlertMode {
+        case .edit: return "Change Button Amount"
+        case .add: return "Add Tap Button"
+        case nil: return ""
+        }
     }
 
-    private func submitEntry(for counter: Counter) {
-        guard let amount = keypad.parsedSignedDecimal, amount != 0 else {
+    private func commitTapButtonAlert() {
+        defer { tapButtonAlertMode = nil }
+        guard let counter = activeCounter, let mode = tapButtonAlertMode else { return }
+        guard let parsed = DecimalCodec.parseSignedUserInput(tapButtonAmountText), parsed != 0 else {
+            showInlineError("Enter a valid non-zero number")
             return
         }
+        let amount = counter.allowSubtraction ? parsed : (parsed < 0 ? -parsed : parsed)
+        var presets = counter.quickPresets
+        switch mode {
+        case .edit(let index):
+            if presets.isEmpty {
+                presets = [amount]
+            } else if presets.indices.contains(index) {
+                presets[index] = amount
+            } else {
+                presets.append(amount)
+            }
+        case .add:
+            if presets.isEmpty {
+                presets = [Decimal(1), amount]
+            } else if presets.count < 3 {
+                presets.append(amount)
+            }
+        }
+        counter.quickPresets = Array(presets.prefix(3))
+        try? modelContext.save()
+        RunningTotalStore.reloadWidgets()
+    }
+
+    private func removeTapButton(at index: Int, for counter: Counter) {
+        var presets = counter.quickPresets
+        guard presets.indices.contains(index) else { return }
+        presets.remove(at: index)
+        counter.quickPresets = presets
+        try? modelContext.save()
+        RunningTotalStore.reloadWidgets()
+    }
+
+    private func submitEntry(for counter: Counter, isSubtraction: Bool) {
+        guard let unsigned = keypad.parsedUnsignedDecimal, unsigned != 0 else {
+            return
+        }
+        let amount = isSubtraction ? -unsigned : unsigned
+        submitAmount(amount, for: counter)
+    }
+
+    private func submitAmount(_ amount: Decimal, for counter: Counter) {
+        guard amount != 0 else { return }
         let now = Date()
         referenceDate = now
         let entryDate = isCustomDate ? selectedDate : now
@@ -600,6 +1105,7 @@ struct PrimaryEntryView: View {
                 in: modelContext
             )
             Haptics.submissionSuccess()
+            clearInlineError()
             reloadCachedEntries(for: counter.id)
             keypad.clear()
             draftNote = ""
@@ -630,6 +1136,7 @@ struct PrimaryEntryView: View {
             showUndoToast(entryID: entry.id, message: message)
         } catch RunningTotalStoreError.negativeTotalBlocked {
             Haptics.negativeBlocked()
+            showInlineError("Total can't go below 0")
             if !reduceMotion {
                 withAnimation(.default) {
                     shakeTrigger += 1
@@ -637,7 +1144,28 @@ struct PrimaryEntryView: View {
             }
         } catch {
             Haptics.negativeBlocked()
+            showInlineError("Couldn't save entry. Try again.")
         }
+    }
+
+    private func showInlineError(_ message: String) {
+        errorDismissTask?.cancel()
+        inlineErrorMessage = message
+        AccessibilityNotification.Announcement(message).post()
+        errorDismissTask = Task {
+            try? await Task.sleep(for: .seconds(3))
+            if !Task.isCancelled {
+                await MainActor.run {
+                    inlineErrorMessage = nil
+                }
+            }
+        }
+    }
+
+    private func clearInlineError() {
+        guard inlineErrorMessage != nil else { return }
+        errorDismissTask?.cancel()
+        inlineErrorMessage = nil
     }
 
     private func showUndoToast(entryID: UUID, message: String) {
@@ -699,6 +1227,7 @@ struct PrimaryEntryView: View {
         isShowingHistory = false
         isShowingCounterSettings = false
         isShowingDatePicker = false
+        isShowingSetTotal = false
     }
 
     private func switchToCounterID(_ id: UUID) {
@@ -718,6 +1247,7 @@ struct PrimaryEntryView: View {
         selectedDate = Date()
         isCustomDate = false
         dismissUndoToastImmediately()
+        clearInlineError()
         reloadCachedEntries(for: counter.id)
     }
 

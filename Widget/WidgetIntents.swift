@@ -78,10 +78,10 @@ public struct SelectMultiCountersIntent: WidgetConfigurationIntent {
     }
 }
 
-/// Interactive widget & Control Center intent that logs a quick preset silently in place.
+/// Interactive widget & Control Center intent that logs a tap button amount silently in place.
 public struct LogPresetWidgetIntent: AppIntent {
-    public static var title: LocalizedStringResource = "Log Quick Preset"
-    public static var description = IntentDescription("Logs a quick preset amount to a counter silently.")
+    public static var title: LocalizedStringResource = "Log Tap Amount"
+    public static var description = IntentDescription("Logs a tap button amount to a counter silently.")
     public static var openAppWhenRun: Bool = false
 
     @Parameter(title: "Counter ID")
@@ -134,8 +134,8 @@ public struct LogPresetWidgetIntent: AppIntent {
 }
 
 public struct ConfigureControlPresetIntent: ControlConfigurationIntent {
-    public static var title: LocalizedStringResource = "Log Counter Preset"
-    public static var description = IntentDescription("Choose a counter whose first quick preset will be logged.")
+    public static var title: LocalizedStringResource = "Log Counter Amount"
+    public static var description = IntentDescription("Choose a counter whose primary tap amount will be logged.")
 
     @Parameter(title: "Counter")
     public var counter: WidgetCounterEntity?
@@ -145,7 +145,7 @@ public struct ConfigureControlPresetIntent: ControlConfigurationIntent {
 
 public struct ConfigureOpenCounterControlIntent: ControlConfigurationIntent {
     public static var title: LocalizedStringResource = "Open Counter"
-    public static var description = IntentDescription("Choose a counter to open directly into its keypad.")
+    public static var description = IntentDescription("Choose a counter to open directly.")
 
     @Parameter(title: "Counter")
     public var counter: WidgetCounterEntity?
@@ -154,7 +154,7 @@ public struct ConfigureOpenCounterControlIntent: ControlConfigurationIntent {
 }
 
 public struct OpenCounterControlIntent: AppIntent {
-    public static var title: LocalizedStringResource = "Open Counter Keypad"
+    public static var title: LocalizedStringResource = "Open Counter"
     public static var description = IntentDescription("Opens My Running Total directly to the chosen counter.")
     public static var openAppWhenRun: Bool = true
 

@@ -26,6 +26,9 @@ struct UndoToastView: View {
             }
             .font(.subheadline.weight(.semibold))
             .foregroundStyle(accentColor)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+            .contentShape(Rectangle())
             .buttonStyle(.plain)
             .accessibilityIdentifier("undo-toast-button")
         }

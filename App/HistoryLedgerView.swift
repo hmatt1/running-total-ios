@@ -10,6 +10,7 @@ struct HistoryLedgerView: View {
     let counter: Counter
 
     @State private var editingEntry: LedgerEntry?
+    @State private var isShowingSetTotal: Bool = false
     @State private var undoToast: UndoToastState?
     @State private var undoDismissTask: Task<Void, Never>?
     @State private var refreshToken: Int = 0
@@ -81,9 +82,19 @@ struct HistoryLedgerView: View {
                     .listStyle(.insetGrouped)
                 }
             }
-            .navigationTitle("\(counter.name) History")
+            .navigationTitle("History")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button {
+                        isShowingSetTotal = true
+                    } label: {
+                        Image(systemName: "equal.circle")
+                    }
+                    .accessibilityLabel("Set Current Total")
+                    .accessibilityIdentifier("history-set-total-button")
+                }
+
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }
                 }
@@ -103,6 +114,9 @@ struct HistoryLedgerView: View {
             .animation(.easeInOut(duration: 0.2), value: undoToast)
             .sheet(item: $editingEntry, onDismiss: { refreshToken &+= 1 }) { entry in
                 EntryEditorSheet(counter: counter, entry: entry)
+            }
+            .sheet(isPresented: $isShowingSetTotal, onDismiss: { refreshToken &+= 1 }) {
+                SetTotalSheet(counter: counter)
             }
             .onDisappear {
                 undoDismissTask?.cancel()
@@ -136,7 +150,7 @@ struct HistoryLedgerView: View {
                     .foregroundStyle(
                         row.kind == .set
                             ? counter.accentColor.tint(for: colorScheme)
-                            : (row.amount < 0 ? Color.secondary : Color.primary)
+                            : Color.primary
                     )
 
                 if !row.note.isEmpty {
@@ -148,7 +162,7 @@ struct HistoryLedgerView: View {
 
                 Text(row.timestamp, format: .dateTime.month(.abbreviated).day().hour().minute())
                     .font(.caption)
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(.secondary)
             }
 
             Spacer()

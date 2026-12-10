@@ -4,7 +4,7 @@ import Foundation
 public struct OpenTotalIntent: AppIntent {
     public static var title: LocalizedStringResource = "Open Total"
     public static var description = IntentDescription(
-        "Opens My Running Total directly to a chosen counter with the keypad active."
+        "Opens My Running Total directly to a chosen counter."
     )
     public static var openAppWhenRun: Bool = true
 

@@ -49,8 +49,8 @@ struct LogPresetControlWidget: ControlWidget {
                 )
             }
         }
-        .displayName("Quick Add Preset")
-        .description("Silently logs a counter's first quick preset from Control Center.")
+        .displayName("Quick Add")
+        .description("Silently logs a counter's first tap button (or +1) from Control Center.")
     }
 }
 
@@ -85,6 +85,6 @@ struct OpenCounterControlWidget: ControlWidget {
             }
         }
         .displayName("Open Counter")
-        .description("Launches directly into a chosen counter's numeric keypad.")
+        .description("Launches directly into a chosen counter.")
     }
 }

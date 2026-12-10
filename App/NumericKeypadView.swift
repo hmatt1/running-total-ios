@@ -4,16 +4,17 @@ struct NumericKeypadView: View {
     @Environment(\.verticalSizeClass) private var verticalSizeClass
 
     let allowsDecimal: Bool
-    let isNegative: Bool
+    let allowSubtraction: Bool
+    let hasInput: Bool
     let isSubmitEnabled: Bool
     let accentColor: Color
     let submitForeground: Color
     let onDigit: (Int) -> Void
     let onDecimal: () -> Void
-    let onToggleSign: () -> Void
     let onBackspace: () -> Void
     let onClearAll: () -> Void
-    let onSubmit: () -> Void
+    let onAdd: () -> Void
+    let onSubtract: () -> Void
 
     private var isCompactHeight: Bool {
         verticalSizeClass == .compact
@@ -32,37 +33,44 @@ struct NumericKeypadView: View {
     }
 
     var body: some View {
-        VStack(spacing: spacing) {
-            HStack(spacing: spacing) {
-                digitKey(1)
-                digitKey(2)
-                digitKey(3)
-                signToggleKey
-            }
-            HStack(spacing: spacing) {
-                digitKey(4)
-                digitKey(5)
-                digitKey(6)
-                backspaceKey
-            }
-            HStack(spacing: spacing) {
-                VStack(spacing: spacing) {
-                    HStack(spacing: spacing) {
-                        digitKey(7)
-                        digitKey(8)
-                        digitKey(9)
-                    }
-                    HStack(spacing: spacing) {
+        HStack(spacing: spacing) {
+            Grid(horizontalSpacing: spacing, verticalSpacing: spacing) {
+                GridRow {
+                    digitKey(1)
+                    digitKey(2)
+                    digitKey(3)
+                }
+                GridRow {
+                    digitKey(4)
+                    digitKey(5)
+                    digitKey(6)
+                }
+                GridRow {
+                    digitKey(7)
+                    digitKey(8)
+                    digitKey(9)
+                }
+                GridRow {
+                    if allowsDecimal {
                         decimalKey
                         digitKey(0)
-                        clearSpacerOrZeroZero
+                            .gridCellColumns(2)
+                    } else {
+                        digitKey(0)
+                            .gridCellColumns(3)
                     }
                 }
-                .frame(maxWidth: .infinity)
-
-                submitKey
-                    .frame(width: sideColumnWidth)
             }
+            .frame(maxWidth: .infinity)
+
+            VStack(spacing: spacing) {
+                backspaceKey
+                if allowSubtraction {
+                    subtractKey
+                }
+                addKey
+            }
+            .frame(width: sideColumnWidth)
         }
         .padding(.horizontal, isCompactHeight ? 10 : 14)
         .padding(.bottom, isCompactHeight ? 6 : 10)
@@ -77,7 +85,7 @@ struct NumericKeypadView: View {
                 .font(.system(.title2, design: .monospaced).weight(.medium))
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)
-                .frame(maxWidth: .infinity, minHeight: keyHeight, maxHeight: keyHeight + 6)
+                .frame(maxWidth: .infinity, height: keyHeight)
                 .background(keyFill, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         }
         .buttonStyle(KeypadPressStyle())
@@ -88,7 +96,6 @@ struct NumericKeypadView: View {
 
     private var decimalKey: some View {
         Button {
-            guard allowsDecimal else { return }
             Haptics.keypadTap()
             onDecimal()
         } label: {
@@ -96,55 +103,13 @@ struct NumericKeypadView: View {
                 .font(.system(.title2, design: .monospaced).weight(.semibold))
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)
-                .frame(maxWidth: .infinity, minHeight: keyHeight, maxHeight: keyHeight + 6)
-                .background(keyFill.opacity(allowsDecimal ? 1.0 : 0.35), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .frame(maxWidth: .infinity, height: keyHeight)
+                .background(keyFill, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         }
         .buttonStyle(KeypadPressStyle())
-        .foregroundStyle(allowsDecimal ? Color.primary : Color.secondary.opacity(0.35))
-        .disabled(!allowsDecimal)
+        .foregroundStyle(.primary)
         .accessibilityLabel("Decimal point")
-        .accessibilityHint(allowsDecimal ? "Inserts a decimal point" : "Disabled for whole-number counters")
         .accessibilityIdentifier("keypad-decimal")
-    }
-
-    private var clearSpacerOrZeroZero: some View {
-        Button {
-            Haptics.keypadTap()
-            onClearAll()
-        } label: {
-            Text("C")
-                .font(.system(.title3, design: .rounded).weight(.medium))
-                .lineLimit(1)
-                .minimumScaleFactor(0.6)
-                .frame(maxWidth: .infinity, minHeight: keyHeight, maxHeight: keyHeight + 6)
-                .background(secondaryKeyFill, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        }
-        .buttonStyle(KeypadPressStyle())
-        .foregroundStyle(.secondary)
-        .accessibilityLabel("Clear input")
-        .accessibilityIdentifier("keypad-clear")
-    }
-
-    private var signToggleKey: some View {
-        Button {
-            Haptics.keypadTap()
-            onToggleSign()
-        } label: {
-            Text("+/−")
-                .font(.system(.title3, design: .monospaced).weight(.semibold))
-                .lineLimit(1)
-                .minimumScaleFactor(0.6)
-                .frame(width: sideColumnWidth, height: keyHeight + 2)
-                .background(
-                    isNegative ? accentColor.opacity(0.22) : secondaryKeyFill,
-                    in: RoundedRectangle(cornerRadius: 16, style: .continuous)
-                )
-        }
-        .buttonStyle(KeypadPressStyle())
-        .foregroundStyle(isNegative ? accentColor : .primary)
-        .accessibilityLabel("Toggle plus or minus")
-        .accessibilityValue(isNegative ? "Minus" : "Plus")
-        .accessibilityIdentifier("keypad-sign-toggle")
     }
 
     private var backspaceKey: some View {
@@ -154,13 +119,15 @@ struct NumericKeypadView: View {
         } label: {
             Image(systemName: "delete.left")
                 .font(.title3.weight(.medium))
-                .frame(width: sideColumnWidth, height: keyHeight + 2)
-                .background(secondaryKeyFill, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .frame(width: sideColumnWidth, height: keyHeight)
+                .background(secondaryKeyFill.opacity(hasInput ? 1.0 : 0.45), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         }
         .buttonStyle(KeypadPressStyle())
-        .foregroundStyle(.primary)
+        .foregroundStyle(hasInput ? Color.primary : Color.secondary.opacity(0.45))
+        .disabled(!hasInput)
         .simultaneousGesture(
             LongPressGesture(minimumDuration: 0.45).onEnded { _ in
+                guard hasInput else { return }
                 Haptics.keypadTap()
                 onClearAll()
             }
@@ -170,21 +137,44 @@ struct NumericKeypadView: View {
         .accessibilityIdentifier("keypad-backspace")
     }
 
-    private var submitKey: some View {
+    private var subtractKey: some View {
         Button {
-            onSubmit()
+            onSubtract()
         } label: {
-            Image(systemName: "return")
+            Image(systemName: "minus")
                 .font(.title2.weight(.semibold))
-                .frame(maxWidth: .infinity, minHeight: (keyHeight * 2) + spacing, maxHeight: (keyHeight * 2) + spacing + 12)
+                .frame(width: sideColumnWidth, height: keyHeight)
                 .background(
-                    accentColor.opacity(isSubmitEnabled ? 1.0 : 0.42),
+                    secondaryKeyFill.opacity(isSubmitEnabled ? 1.0 : 0.45),
+                    in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+                )
+        }
+        .buttonStyle(KeypadPressStyle())
+        .foregroundStyle(isSubmitEnabled ? Color.primary : Color.secondary.opacity(0.45))
+        .disabled(!isSubmitEnabled)
+        .accessibilityLabel("Subtract entry")
+        .accessibilityIdentifier("keypad-subtract")
+    }
+
+    private var addKey: some View {
+        let height: CGFloat = allowSubtraction
+            ? (keyHeight * 2) + spacing
+            : (keyHeight * 3) + (spacing * 2)
+        return Button {
+            onAdd()
+        } label: {
+            Image(systemName: "plus")
+                .font(.title2.weight(.semibold))
+                .frame(maxWidth: .infinity, height: height)
+                .background(
+                    accentColor.opacity(isSubmitEnabled ? 1.0 : 0.35),
                     in: RoundedRectangle(cornerRadius: 18, style: .continuous)
                 )
         }
         .buttonStyle(KeypadPressStyle())
-        .foregroundStyle(submitForeground)
-        .accessibilityLabel("Submit entry")
+        .foregroundStyle(submitForeground.opacity(isSubmitEnabled ? 1.0 : 0.75))
+        .disabled(!isSubmitEnabled)
+        .accessibilityLabel("Add entry")
         .accessibilityIdentifier("keypad-submit")
     }
 
@@ -198,10 +188,12 @@ struct NumericKeypadView: View {
 }
 
 private struct KeypadPressStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .scaleEffect(configuration.isPressed ? 0.96 : 1.0)
+            .scaleEffect(!reduceMotion && configuration.isPressed ? 0.96 : 1.0)
             .opacity(configuration.isPressed ? 0.85 : 1.0)
-            .animation(.easeOut(duration: 0.1), value: configuration.isPressed)
+            .animation(reduceMotion ? .none : .easeOut(duration: 0.1), value: configuration.isPressed)
     }
 }

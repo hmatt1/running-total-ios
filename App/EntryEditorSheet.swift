@@ -24,6 +24,16 @@ struct EntryEditorSheet: View {
         _note = State(initialValue: entry.note)
     }
 
+    private var hasUnsavedChanges: Bool {
+        let initialAmt = entry.amount
+        let initialNegative = initialAmt < 0
+        let initialMag = DecimalCodec.encodeForUserInput(initialAmt < 0 ? -initialAmt : initialAmt)
+        return isNegative != initialNegative
+            || magnitudeText != initialMag
+            || timestamp != entry.timestamp
+            || note != entry.note
+    }
+
     var body: some View {
         NavigationStack {
             Form {
@@ -45,14 +55,20 @@ struct EntryEditorSheet: View {
                     TextField("Amount", text: $magnitudeText)
                         .keyboardType(counter.decimalPrecision.allowsDecimalInput ? .decimalPad : .numberPad)
                         .font(.system(.title3, design: .monospaced))
+                        .onChange(of: magnitudeText) { _, _ in
+                            errorMessage = nil
+                        }
                 }
 
                 Section("Date & Time") {
-                    DatePicker("Timestamp", selection: $timestamp)
+                    DatePicker("Date", selection: $timestamp)
+                        .onChange(of: timestamp) { _, _ in
+                            errorMessage = nil
+                        }
                 }
 
                 Section("Note") {
-                    TextField("Optional note (up to 140 chars)", text: $note, axis: .vertical)
+                    TextField("Add a note", text: $note, axis: .vertical)
                         .lineLimit(1...4)
                         .onChange(of: note) { _, newValue in
                             if newValue.count > 140 {
@@ -68,9 +84,20 @@ struct EntryEditorSheet: View {
                             .font(.footnote)
                     }
                 }
+
+                Section {
+                    Button(role: .destructive) {
+                        RunningTotalStore.softDeleteEntry(entry, in: modelContext)
+                        Haptics.undoAction()
+                        dismiss()
+                    } label: {
+                        Label("Delete Entry", systemImage: "trash")
+                    }
+                }
             }
             .navigationTitle("Edit Entry")
             .navigationBarTitleDisplayMode(.inline)
+            .interactiveDismissDisabled(hasUnsavedChanges)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { dismiss() }

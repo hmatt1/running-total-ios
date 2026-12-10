@@ -5,6 +5,7 @@ struct CounterSwitcherSheet: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @Query(
         filter: #Predicate<Counter> { !$0.isArchived },
@@ -23,71 +24,77 @@ struct CounterSwitcherSheet: View {
     @State private var isShowingNewCounter = false
     @State private var isShowingAppSettings = false
     @State private var counterPendingDelete: Counter?
+    @State private var undoToast: UndoToastState?
+    @State private var undoDismissTask: Task<Void, Never>?
 
     var body: some View {
         NavigationStack {
             List {
-                Section("Totals") {
+                Section {
                     ForEach(activeCounters) { counter in
-                        counterRow(counter)
-                            .contentShape(Rectangle())
-                            .onTapGesture {
-                                selectedCounterID = counter.id
-                                AppPreferences.lastActiveCounterID = counter.id
-                                dismiss()
+                        Button {
+                            selectedCounterID = counter.id
+                            AppPreferences.lastActiveCounterID = counter.id
+                            dismiss()
+                        } label: {
+                            counterRow(counter)
+                        }
+                        .foregroundStyle(.primary)
+                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                            Button(role: .destructive) {
+                                counterPendingDelete = counter
+                            } label: {
+                                Label("Delete", systemImage: "trash")
                             }
-                            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                                Button(role: .destructive) {
-                                    counterPendingDelete = counter
-                                } label: {
-                                    Label("Delete", systemImage: "trash")
-                                }
-                                Button {
-                                    RunningTotalStore.archiveCounter(counter, in: modelContext)
-                                } label: {
-                                    Label("Archive", systemImage: "archivebox")
-                                }
-                                .tint(.orange)
+                            Button {
+                                archiveCounter(counter)
+                            } label: {
+                                Label("Archive", systemImage: "archivebox")
                             }
+                            .tint(.orange)
+                        }
                     }
                     .onMove(perform: reorderCounters)
                 }
 
                 if !archivedCounters.isEmpty {
-                    Section("Archived") {
-                        ForEach(archivedCounters) { counter in
-                            HStack {
-                                Circle()
-                                    .fill(counter.accentColor.tint(for: colorScheme).opacity(0.4))
-                                    .frame(width: 10, height: 10)
-                                Text(counter.name)
-                                    .foregroundStyle(.secondary)
-                                Spacer()
-                                Text(formattedTotal(for: counter))
-                                    .font(.system(.subheadline, design: .monospaced))
-                                    .foregroundStyle(.secondary)
-                            }
-                            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                                Button(role: .destructive) {
-                                    counterPendingDelete = counter
-                                } label: {
-                                    Label("Delete", systemImage: "trash")
+                    Section {
+                        DisclosureGroup("Archived (\(archivedCounters.count))") {
+                            ForEach(archivedCounters) { counter in
+                                HStack {
+                                    Circle()
+                                        .fill(counter.accentColor.tint(for: colorScheme).opacity(0.4))
+                                        .frame(width: 10, height: 10)
+                                    Text(counter.name)
+                                        .foregroundStyle(.secondary)
+                                    Spacer()
+                                    Text(formattedTotal(for: counter))
+                                        .font(.system(.subheadline, design: .monospaced))
+                                        .foregroundStyle(.secondary)
                                 }
-                                Button {
-                                    RunningTotalStore.unarchiveCounter(counter, in: modelContext)
-                                } label: {
-                                    Label("Restore", systemImage: "arrow.uturn.backward")
+                                .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                                    Button(role: .destructive) {
+                                        counterPendingDelete = counter
+                                    } label: {
+                                        Label("Delete", systemImage: "trash")
+                                    }
+                                    Button {
+                                        RunningTotalStore.unarchiveCounter(counter, in: modelContext)
+                                    } label: {
+                                        Label("Restore", systemImage: "arrow.uturn.backward")
+                                    }
+                                    .tint(.blue)
                                 }
-                                .tint(.blue)
                             }
                         }
+                        .foregroundStyle(.secondary)
                     }
                 }
             }
             .navigationTitle("Counters")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
+                ToolbarItemGroup(placement: .topBarLeading) {
                     Button {
                         isShowingAppSettings = true
                     } label: {
@@ -95,19 +102,40 @@ struct CounterSwitcherSheet: View {
                     }
                     .accessibilityLabel("App Settings")
                     .accessibilityIdentifier("open-app-settings-button")
-                }
 
-                ToolbarItem(placement: .topBarTrailing) {
-                    HStack(spacing: 12) {
+                    if activeCounters.count >= 2 {
                         EditButton()
-                        Button {
-                            isShowingNewCounter = true
-                        } label: {
-                            Label("New Total", systemImage: "plus")
-                        }
-                        .accessibilityIdentifier("new-total-button")
                     }
                 }
+
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    Button {
+                        isShowingNewCounter = true
+                    } label: {
+                        Label("New Counter", systemImage: "plus")
+                    }
+                    .accessibilityIdentifier("new-total-button")
+
+                    Button("Done") {
+                        dismiss()
+                    }
+                }
+            }
+            .overlay(alignment: .bottom) {
+                if let toast = undoToast {
+                    UndoToastView(
+                        toast: toast,
+                        accentColor: AccentColorToken.slateBlue.tint(for: colorScheme)
+                    ) {
+                        undoArchive(toast.entryID)
+                    }
+                    .padding(.bottom, 16)
+                    .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+                }
+            }
+            .animation(.easeInOut(duration: 0.2), value: undoToast)
+            .onDisappear {
+                undoDismissTask?.cancel()
             }
             .sheet(isPresented: $isShowingNewCounter) {
                 CounterSettingsSheet(mode: .create) { created in
@@ -196,5 +224,33 @@ struct CounterSwitcherSheet: View {
         }
         try? modelContext.save()
         RunningTotalStore.reloadWidgets()
+    }
+
+    private func archiveCounter(_ counter: Counter) {
+        let archivedID = counter.id
+        let archivedName = counter.name
+        RunningTotalStore.archiveCounter(counter, in: modelContext)
+        Haptics.undoAction()
+
+        undoDismissTask?.cancel()
+        undoToast = UndoToastState(entryID: archivedID, message: "Archived \(archivedName)")
+        undoDismissTask = Task {
+            try? await Task.sleep(for: .seconds(4))
+            if !Task.isCancelled {
+                await MainActor.run {
+                    undoToast = nil
+                }
+            }
+        }
+    }
+
+    private func undoArchive(_ counterID: UUID) {
+        undoDismissTask?.cancel()
+        undoToast = nil
+        let descriptor = FetchDescriptor<Counter>(predicate: #Predicate { $0.id == counterID })
+        if let counter = (try? modelContext.fetch(descriptor))?.first {
+            RunningTotalStore.unarchiveCounter(counter, in: modelContext)
+            Haptics.undoAction()
+        }
     }
 }
