@@ -85,7 +85,7 @@ struct NumericKeypadView: View {
                 .font(.system(.title2, design: .monospaced).weight(.medium))
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)
-                .frame(maxWidth: .infinity, height: keyHeight)
+                .frame(maxWidth: .infinity, minHeight: keyHeight, maxHeight: keyHeight)
                 .background(keyFill, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         }
         .buttonStyle(KeypadPressStyle())
@@ -103,7 +103,7 @@ struct NumericKeypadView: View {
                 .font(.system(.title2, design: .monospaced).weight(.semibold))
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)
-                .frame(maxWidth: .infinity, height: keyHeight)
+                .frame(maxWidth: .infinity, minHeight: keyHeight, maxHeight: keyHeight)
                 .background(keyFill, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         }
         .buttonStyle(KeypadPressStyle())
@@ -165,7 +165,7 @@ struct NumericKeypadView: View {
         } label: {
             Image(systemName: "plus")
                 .font(.title2.weight(.semibold))
-                .frame(maxWidth: .infinity, height: height)
+                .frame(maxWidth: .infinity, minHeight: height, maxHeight: height)
                 .background(
                     accentColor.opacity(isSubmitEnabled ? 1.0 : 0.35),
                     in: RoundedRectangle(cornerRadius: 18, style: .continuous)

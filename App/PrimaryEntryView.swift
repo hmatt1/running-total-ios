@@ -394,7 +394,7 @@ struct PrimaryEntryView: View {
                             .font(.system(.title2, design: .monospaced).weight(.semibold))
                             .lineLimit(1)
                             .minimumScaleFactor(0.7)
-                            .frame(maxWidth: .infinity, height: buttonHeight)
+                            .frame(maxWidth: .infinity, minHeight: buttonHeight, maxHeight: buttonHeight)
                             .background(accent, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
                     }
                     .buttonStyle(.plain)
@@ -421,7 +421,7 @@ struct PrimaryEntryView: View {
                                 .font(.system(.title2, design: .monospaced).weight(.semibold))
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.65)
-                                .frame(maxWidth: .infinity, height: buttonHeight)
+                                .frame(maxWidth: .infinity, minHeight: buttonHeight, maxHeight: buttonHeight)
                                 .background(accent, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
                         }
                         .buttonStyle(.plain)
@@ -450,7 +450,7 @@ struct PrimaryEntryView: View {
                                 .font(.system(.title2, design: .monospaced).weight(.semibold))
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.65)
-                                .frame(maxWidth: .infinity, height: buttonHeight)
+                                .frame(maxWidth: .infinity, minHeight: buttonHeight, maxHeight: buttonHeight)
                                 .background(
                                     isNeg ? Color(.tertiarySystemFill) : accent,
                                     in: RoundedRectangle(cornerRadius: 20, style: .continuous)
@@ -480,7 +480,7 @@ struct PrimaryEntryView: View {
                                 .font(.system(.title2, design: .monospaced).weight(.semibold))
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.65)
-                                .frame(maxWidth: .infinity, height: buttonHeight)
+                                .frame(maxWidth: .infinity, minHeight: buttonHeight, maxHeight: buttonHeight)
                                 .background(accent, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
                         }
                         .buttonStyle(.plain)
@@ -506,7 +506,7 @@ struct PrimaryEntryView: View {
                                 .font(.system(.subheadline, design: .monospaced).weight(.semibold))
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.7)
-                                .frame(maxWidth: .infinity, height: 44)
+                                .frame(maxWidth: .infinity, minHeight: 44, maxHeight: 44)
                                 .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                         }
                         .buttonStyle(.plain)
