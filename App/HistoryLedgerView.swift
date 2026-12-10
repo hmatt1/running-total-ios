@@ -97,6 +97,9 @@ struct HistoryLedgerView: View {
             .sheet(item: $editingEntry) { entry in
                 EntryEditorSheet(counter: counter, entry: entry)
             }
+            .onDisappear {
+                undoDismissTask?.cancel()
+            }
         }
     }
 

@@ -62,6 +62,9 @@ struct PrimaryEntryView: View {
             bootstrapInitialCounter()
             consumePendingDeepLink()
         }
+        .onDisappear {
+            undoDismissTask?.cancel()
+        }
         .onChange(of: requestedCounterID) { _, newValue in
             if let id = newValue {
                 switchToCounterID(id)
@@ -425,6 +428,11 @@ struct PrimaryEntryView: View {
         .onAppear {
             isNoteFieldFocused = true
         }
+        .onChange(of: isNoteFieldFocused) { _, focused in
+            if !focused {
+                isEditingNote = false
+            }
+        }
     }
 
     private var datePickerSheet: some View {
@@ -432,14 +440,17 @@ struct PrimaryEntryView: View {
             VStack(spacing: 12) {
                 DatePicker(
                     "Entry Date & Time",
-                    selection: $selectedDate,
+                    selection: Binding(
+                        get: { selectedDate },
+                        set: { newDate in
+                            selectedDate = newDate
+                            isCustomDate = true
+                        }
+                    ),
                     displayedComponents: [.date, .hourAndMinute]
                 )
                 .datePickerStyle(.graphical)
                 .padding(.horizontal)
-                .onChange(of: selectedDate) { _, _ in
-                    isCustomDate = true
-                }
 
                 if isCustomDate {
                     Button("Reset to Today") {
