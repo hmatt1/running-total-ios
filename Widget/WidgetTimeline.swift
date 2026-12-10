@@ -7,17 +7,49 @@ public struct CounterWidgetSnapshot: Identifiable, Sendable {
     public let name: String
     public let formattedTotal: String
     public let totalValue: Decimal
+    public let formattedTarget: String?
     public let targetProgress: Double?
+    public let periodLabel: String?
+    public let allowSubtraction: Bool
     public let accentColor: AccentColorToken
     public let precision: DecimalPrecision
     public let quickPresets: [Decimal]
+
+    public init(
+        id: UUID,
+        name: String,
+        formattedTotal: String,
+        totalValue: Decimal,
+        formattedTarget: String? = nil,
+        targetProgress: Double?,
+        periodLabel: String? = nil,
+        allowSubtraction: Bool = false,
+        accentColor: AccentColorToken,
+        precision: DecimalPrecision,
+        quickPresets: [Decimal]
+    ) {
+        self.id = id
+        self.name = name
+        self.formattedTotal = formattedTotal
+        self.totalValue = totalValue
+        self.formattedTarget = formattedTarget
+        self.targetProgress = targetProgress
+        self.periodLabel = periodLabel
+        self.allowSubtraction = allowSubtraction
+        self.accentColor = accentColor
+        self.precision = precision
+        self.quickPresets = quickPresets
+    }
 
     public static let placeholder = CounterWidgetSnapshot(
         id: UUID(),
         name: "Water",
         formattedTotal: "48 oz",
         totalValue: 48,
+        formattedTarget: "64 oz",
         targetProgress: 0.75,
+        periodLabel: "Today",
+        allowSubtraction: true,
         accentColor: .slateBlue,
         precision: .zero,
         quickPresets: [8, 16, -8]
@@ -43,13 +75,32 @@ public enum WidgetSnapshotLoader {
             unitLabel: counter.unitLabel,
             unitPosition: counter.unitPosition
         )
+        let formattedTarget: String? = counter.targetValue.map { target in
+            DecimalFormatting.formatTotal(
+                target,
+                precision: counter.decimalPrecision,
+                unitLabel: counter.unitLabel,
+                unitPosition: counter.unitPosition
+            )
+        }
         let progress = LedgerCalculator.targetProgress(total: total, target: counter.targetValue)
+        let periodLabel: String? = {
+            switch counter.resetCadence {
+            case .never: return nil
+            case .daily: return "Today"
+            case .weekly: return "This Week"
+            case .monthly: return "This Month"
+            }
+        }()
         return CounterWidgetSnapshot(
             id: counter.id,
             name: counter.name,
             formattedTotal: formatted,
             totalValue: total,
+            formattedTarget: formattedTarget,
             targetProgress: progress,
+            periodLabel: periodLabel,
+            allowSubtraction: counter.allowSubtraction,
             accentColor: counter.accentColor,
             precision: counter.decimalPrecision,
             quickPresets: counter.quickPresets

@@ -633,17 +633,27 @@ struct PrimaryEntryView: View {
         return VStack(spacing: 10) {
             Spacer(minLength: 12)
 
+            let primaryStep = counter.quickPresets.first(where: { $0 > 0 }) ?? Decimal(1)
+
             Text(formattedTotal)
                 .font(.system(size: min(totalFontSize, 84), weight: .semibold, design: .monospaced))
                 .foregroundStyle(.primary)
                 .lineLimit(1)
                 .minimumScaleFactor(0.32)
                 .padding(.horizontal, 20)
+                .contentShape(Rectangle())
                 .contentTransition(reduceMotion ? .opacity : .numericText(value: NSDecimalNumber(decimal: currentTotal).doubleValue))
                 .animation(reduceMotion ? .easeInOut(duration: 0.15) : .snappy(duration: 0.28), value: currentTotal)
                 .modifier(ShakeEffect(animatableData: shakeTrigger))
+                .onTapGesture {
+                    guard !counter.showKeypad else { return }
+                    dismissUndoToastImmediately()
+                    clearInlineError()
+                    submitAmount(primaryStep, for: counter)
+                }
                 .accessibilityLabel("Current total")
                 .accessibilityValue(formattedTotal)
+                .accessibilityHint(counter.showKeypad ? "" : "Tap to add \(DecimalCodec.encodeForUserInput(primaryStep))")
                 .accessibilityIdentifier("current-total-display")
                 .contextMenu {
                     Button {
@@ -740,9 +750,7 @@ struct PrimaryEntryView: View {
                             ? "Enter a number, then tap + or −"
                             : "Enter a number, then tap +"
                     } else {
-                        let firstStep = counter.quickPresets.first(where: { $0 > 0 }) ?? Decimal(1)
-                        let stepLabel = DecimalFormatting.formatPreset(firstStep, precision: counter.decimalPrecision)
-                        return "Tap \(stepLabel) to count · Hold button to edit"
+                        return "Tap to count"
                     }
                 }()
                 Text(hint)

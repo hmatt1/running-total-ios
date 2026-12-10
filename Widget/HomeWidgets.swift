@@ -11,25 +11,51 @@ struct SmallCounterWidget: Widget {
             intent: SelectSingleCounterIntent.self,
             provider: SingleCounterProvider()
         ) { entry in
-            SmallCounterWidgetView(counter: entry.counter)
+            SingleCounterWidgetView(counter: entry.counter)
                 .containerBackground(for: .widget) {
                     WidgetBackgroundWash(accent: entry.counter.accentColor)
                 }
                 .widgetURL(DeepLink.counterURL(entry.counter.id))
         }
         .configurationDisplayName("Counter")
-        .description("Shows one counter's total and a one-tap quick-add button.")
-        .supportedFamilies([.systemSmall])
+        .description("Shows a counter's total, optional target, and one-tap logging buttons.")
+        .supportedFamilies([.systemSmall, .systemMedium, .systemLarge, .systemExtraLarge])
     }
 }
 
-struct SmallCounterWidgetView: View {
+struct SingleCounterWidgetView: View {
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.widgetFamily) private var family
     let counter: CounterWidgetSnapshot
 
     var body: some View {
-        let accent = counter.accentColor.tint(for: colorScheme)
-        VStack(alignment: .leading, spacing: 6) {
+        switch family {
+        case .systemSmall:
+            smallBody
+        case .systemMedium:
+            mediumBody
+        default:
+            largeBody
+        }
+    }
+
+    private var accent: Color {
+        counter.accentColor.tint(for: colorScheme)
+    }
+
+    private var primaryAmount: Decimal {
+        counter.quickPresets.first(where: { $0 > 0 }) ?? counter.quickPresets.first ?? Decimal(1)
+    }
+
+    private var tapAmounts: [Decimal] {
+        if !counter.quickPresets.isEmpty {
+            return Array(counter.quickPresets.prefix(3))
+        }
+        return counter.allowSubtraction ? [Decimal(-1), Decimal(1)] : [Decimal(1)]
+    }
+
+    private var smallBody: some View {
+        VStack(alignment: .leading, spacing: 4) {
             Text(counter.name)
                 .font(.footnote.weight(.semibold))
                 .foregroundStyle(.secondary)
@@ -43,102 +69,147 @@ struct SmallCounterWidgetView: View {
                 .lineLimit(1)
                 .minimumScaleFactor(0.45)
 
-            Spacer(minLength: 2)
+            if let target = counter.formattedTarget {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("of \(target)")
+                        .font(.system(.caption2, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
 
-            let primaryAmount = counter.quickPresets.first ?? Decimal(1)
-            Button(intent: LogPresetWidgetIntent(counterID: counter.id, amount: primaryAmount)) {
-                Text(DecimalFormatting.formatPreset(primaryAmount, precision: counter.precision))
-                    .font(.system(.subheadline, design: .monospaced).weight(.semibold))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.55)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 7)
-                    .background(accent, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    .foregroundStyle(counter.accentColor.buttonForeground(for: colorScheme))
+                    if let progress = counter.targetProgress {
+                        WidgetProgressBar(progress: progress, accent: accent, height: 3)
+                    }
+                }
             }
-            .buttonStyle(.plain)
+
+            Spacer(minLength: 4)
+
+            tapButton(amount: primaryAmount, verticalPadding: 7, cornerRadius: 10, font: .subheadline)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
     }
-}
 
-struct MediumSingleCounterWidget: Widget {
-    let kind: String = "MediumSingleCounterWidget"
-
-    var body: some WidgetConfiguration {
-        AppIntentConfiguration(
-            kind: kind,
-            intent: SelectSingleCounterIntent.self,
-            provider: SingleCounterProvider()
-        ) { entry in
-            MediumSingleCounterWidgetView(counter: entry.counter)
-                .containerBackground(for: .widget) {
-                    WidgetBackgroundWash(accent: entry.counter.accentColor)
-                }
-                .widgetURL(DeepLink.counterURL(entry.counter.id))
-        }
-        .configurationDisplayName("Counter + Tap Buttons")
-        .description("Shows one counter's total, target progress, and one-tap logging buttons.")
-        .supportedFamilies([.systemMedium])
-    }
-}
-
-struct MediumSingleCounterWidgetView: View {
-    @Environment(\.colorScheme) private var colorScheme
-    let counter: CounterWidgetSnapshot
-
-    var body: some View {
-        let accent = counter.accentColor.tint(for: colorScheme)
-        VStack(alignment: .leading, spacing: 10) {
+    private var mediumBody: some View {
+        VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline) {
                 Text(counter.name)
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
-                Spacer()
-                if let progress = counter.targetProgress {
-                    Text("\(Int((progress * 100).rounded()))%")
-                        .font(.caption.monospacedDigit().weight(.medium))
-                        .foregroundStyle(accent)
+                Spacer(minLength: 4)
+                if let period = counter.periodLabel {
+                    Text(period)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
             }
 
-            if let progress = counter.targetProgress {
-                GeometryReader { geo in
-                    ZStack(alignment: .leading) {
-                        Capsule().fill(accent.opacity(0.18))
-                        Capsule().fill(accent).frame(width: geo.size.width * progress)
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(counter.formattedTotal)
+                        .font(.system(.title, design: .monospaced).weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.45)
+
+                    if let target = counter.formattedTarget {
+                        Text("of \(target)")
+                            .font(.system(.subheadline, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.65)
                     }
                 }
-                .frame(height: 4)
+
+                if let progress = counter.targetProgress {
+                    WidgetProgressBar(progress: progress, accent: accent, height: 4)
+                }
             }
 
-            Text(counter.formattedTotal)
-                .font(.system(.largeTitle, design: .monospaced).weight(.semibold))
-                .foregroundStyle(.primary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.45)
+            Spacer(minLength: 2)
 
-            let tapAmounts: [Decimal] = counter.quickPresets.isEmpty
-                ? [Decimal(1)]
-                : Array(counter.quickPresets.prefix(3))
             HStack(spacing: 8) {
                 ForEach(Array(tapAmounts.enumerated()), id: \.offset) { _, amount in
-                    Button(intent: LogPresetWidgetIntent(counterID: counter.id, amount: amount)) {
-                        Text(DecimalFormatting.formatPreset(amount, precision: counter.precision))
-                            .font(.system(.subheadline, design: .monospaced).weight(.semibold))
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.55)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 7)
-                            .background(accent, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                            .foregroundStyle(counter.accentColor.buttonForeground(for: colorScheme))
-                    }
-                    .buttonStyle(.plain)
+                    tapButton(amount: amount, verticalPadding: 8, cornerRadius: 10, font: .subheadline)
                 }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+    }
+
+    private var largeBody: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(counter.name)
+                    .font(.headline.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                Spacer(minLength: 6)
+                if let period = counter.periodLabel {
+                    Text(period)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            Spacer(minLength: 8)
+
+            VStack(alignment: .leading, spacing: 10) {
+                Text(counter.formattedTotal)
+                    .font(.system(size: 52, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.38)
+
+                if let target = counter.formattedTarget {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text("of \(target)")
+                            .font(.system(.title3, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
+                        Spacer(minLength: 4)
+                        if let progress = counter.targetProgress {
+                            Text("\(Int((progress * 100).rounded()))%")
+                                .font(.subheadline.monospacedDigit().weight(.semibold))
+                                .foregroundStyle(accent)
+                        }
+                    }
+
+                    if let progress = counter.targetProgress {
+                        WidgetProgressBar(progress: progress, accent: accent, height: 6)
+                    }
+                }
+            }
+
+            Spacer(minLength: 8)
+
+            HStack(spacing: 10) {
+                ForEach(Array(tapAmounts.enumerated()), id: \.offset) { _, amount in
+                    tapButton(amount: amount, verticalPadding: 14, cornerRadius: 16, font: .title3)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+    }
+
+    private func tapButton(amount: Decimal, verticalPadding: CGFloat, cornerRadius: CGFloat, font: Font.TextStyle) -> some View {
+        let isNeg = amount < 0
+        return Button(intent: LogPresetWidgetIntent(counterID: counter.id, amount: amount)) {
+            Text(DecimalFormatting.formatPreset(amount, precision: counter.precision))
+                .font(.system(font, design: .monospaced).weight(.semibold))
+                .lineLimit(1)
+                .minimumScaleFactor(0.55)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, verticalPadding)
+                .background(
+                    isNeg ? Color(.tertiarySystemFill) : accent,
+                    in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                )
+                .foregroundStyle(isNeg ? Color.primary : counter.accentColor.buttonForeground(for: colorScheme))
+        }
+        .buttonStyle(.plain)
     }
 }
 
@@ -156,52 +227,152 @@ struct MultiCounterGridWidget: Widget {
                     Color(.systemGroupedBackground)
                 }
         }
-        .configurationDisplayName("Multi-Counter Grid")
-        .description("Displays up to four counters in a 2x2 grid. Tap any cell to open that counter.")
-        .supportedFamilies([.systemMedium])
+        .configurationDisplayName("Counters Grid")
+        .description("Displays up to four counters at a glance with optional targets.")
+        .supportedFamilies([.systemMedium, .systemLarge, .systemExtraLarge])
     }
 }
 
 struct MultiCounterGridWidgetView: View {
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.widgetFamily) private var family
     let counters: [CounterWidgetSnapshot]
 
-    private let columns = [
-        GridItem(.flexible(), spacing: 8),
-        GridItem(.flexible(), spacing: 8)
-    ]
+    private var isLargeOrBigger: Bool {
+        family == .systemLarge || family == .systemExtraLarge
+    }
+
+    private var columns: [GridItem] {
+        let count = family == .systemExtraLarge ? 4 : 2
+        return Array(repeating: GridItem(.flexible(), spacing: 8), count: count)
+    }
 
     var body: some View {
         LazyVGrid(columns: columns, spacing: 8) {
             ForEach(counters.prefix(4)) { counter in
-                Link(destination: DeepLink.counterURL(counter.id)) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack(spacing: 5) {
-                            Circle()
-                                .fill(counter.accentColor.tint(for: colorScheme))
-                                .frame(width: 7, height: 7)
-                            Text(counter.name)
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
+                let accent = counter.accentColor.tint(for: colorScheme)
+                let primaryAmount = counter.quickPresets.first(where: { $0 > 0 }) ?? counter.quickPresets.first ?? Decimal(1)
+
+                if isLargeOrBigger {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Link(destination: DeepLink.counterURL(counter.id)) {
+                            VStack(alignment: .leading, spacing: 4) {
+                                HStack(spacing: 5) {
+                                    Circle()
+                                        .fill(accent)
+                                        .frame(width: 7, height: 7)
+                                    Text(counter.name)
+                                        .font(.footnote.weight(.semibold))
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                }
+
+                                Spacer(minLength: 2)
+
+                                Text(counter.formattedTotal)
+                                    .font(.system(.title2, design: .monospaced).weight(.semibold))
+                                    .foregroundStyle(.primary)
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.5)
+
+                                if let target = counter.formattedTarget {
+                                    Text("of \(target)")
+                                        .font(.system(.caption2, design: .monospaced))
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                        .minimumScaleFactor(0.75)
+                                }
+
+                                if let progress = counter.targetProgress {
+                                    WidgetProgressBar(progress: progress, accent: accent, height: 3)
+                                }
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
                         }
-                        Text(counter.formattedTotal)
-                            .font(.system(.headline, design: .monospaced).weight(.semibold))
-                            .foregroundStyle(.primary)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.55)
+
+                        Spacer(minLength: 2)
+
+                        Button(intent: LogPresetWidgetIntent(counterID: counter.id, amount: primaryAmount)) {
+                            Text(DecimalFormatting.formatPreset(primaryAmount, precision: counter.precision))
+                                .font(.system(.subheadline, design: .monospaced).weight(.semibold))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.6)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 7)
+                                .background(accent, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                .foregroundStyle(counter.accentColor.buttonForeground(for: colorScheme))
+                        }
+                        .buttonStyle(.plain)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 8)
+                    .padding(10)
                     .background(
                         counter.accentColor.backgroundWash(for: colorScheme),
-                        in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        in: RoundedRectangle(cornerRadius: 14, style: .continuous)
                     )
+                } else {
+                    Link(destination: DeepLink.counterURL(counter.id)) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack(spacing: 5) {
+                                Circle()
+                                    .fill(accent)
+                                    .frame(width: 7, height: 7)
+                                Text(counter.name)
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
+
+                            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                                Text(counter.formattedTotal)
+                                    .font(.system(.headline, design: .monospaced).weight(.semibold))
+                                    .foregroundStyle(.primary)
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.55)
+
+                                if let target = counter.formattedTarget {
+                                    Text("/ \(target)")
+                                        .font(.system(.caption2, design: .monospaced))
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                        .minimumScaleFactor(0.65)
+                                }
+                            }
+
+                            if let progress = counter.targetProgress {
+                                WidgetProgressBar(progress: progress, accent: accent, height: 3)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 8)
+                        .background(
+                            counter.accentColor.backgroundWash(for: colorScheme),
+                            in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        )
+                    }
                 }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+private struct WidgetProgressBar: View {
+    let progress: Double
+    let accent: Color
+    let height: CGFloat
+
+    var body: some View {
+        GeometryReader { geo in
+            ZStack(alignment: .leading) {
+                Capsule().fill(accent.opacity(0.18))
+                Capsule()
+                    .fill(accent)
+                    .frame(width: geo.size.width * min(max(progress, 0), 1))
+            }
+        }
+        .frame(height: height)
     }
 }
 

@@ -16,7 +16,7 @@ struct LockScreenCounterWidget: Widget {
         }
         .configurationDisplayName("Counter (Lock Screen)")
         .description("Shows a counter's total and optional target progress on your Lock Screen.")
-        .supportedFamilies([.accessoryCircular, .accessoryRectangular])
+        .supportedFamilies([.accessoryCircular, .accessoryRectangular, .accessoryInline])
     }
 }
 
@@ -26,9 +26,16 @@ struct LockScreenCounterWidgetView: View {
 
     var body: some View {
         switch family {
+        case .accessoryInline:
+            if let target = counter.formattedTarget {
+                Text("\(counter.name): \(counter.formattedTotal) / \(target)")
+            } else {
+                Text("\(counter.name): \(counter.formattedTotal)")
+            }
+
         case .accessoryCircular:
             if let progress = counter.targetProgress {
-                Gauge(value: progress) {
+                Gauge(value: min(max(progress, 0), 1)) {
                     Text(counter.name)
                 } currentValueLabel: {
                     Text(counter.formattedTotal)
@@ -54,12 +61,21 @@ struct LockScreenCounterWidgetView: View {
                 Text(counter.name)
                     .font(.caption.weight(.semibold))
                     .lineLimit(1)
-                Text(counter.formattedTotal)
-                    .font(.system(.title3, design: .monospaced).weight(.bold))
-                    .minimumScaleFactor(0.5)
-                    .lineLimit(1)
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    Text(counter.formattedTotal)
+                        .font(.system(.title3, design: .monospaced).weight(.bold))
+                        .minimumScaleFactor(0.5)
+                        .lineLimit(1)
+                    if let target = counter.formattedTarget {
+                        Text("/ \(target)")
+                            .font(.system(.caption, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.6)
+                    }
+                }
                 if let progress = counter.targetProgress {
-                    ProgressView(value: progress)
+                    ProgressView(value: min(max(progress, 0), 1))
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)

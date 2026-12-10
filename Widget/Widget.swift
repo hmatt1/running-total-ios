@@ -5,7 +5,6 @@ import WidgetKit
 struct MyRunningTotalWidgetBundle: WidgetBundle {
     var body: some Widget {
         SmallCounterWidget()
-        MediumSingleCounterWidget()
         MultiCounterGridWidget()
         LockScreenCounterWidget()
         LogPresetControlWidget()
