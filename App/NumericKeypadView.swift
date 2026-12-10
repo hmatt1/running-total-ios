@@ -1,6 +1,8 @@
 import SwiftUI
 
 struct NumericKeypadView: View {
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+
     let allowsDecimal: Bool
     let isNegative: Bool
     let isSubmitEnabled: Bool
@@ -13,7 +15,21 @@ struct NumericKeypadView: View {
     let onClearAll: () -> Void
     let onSubmit: () -> Void
 
-    private let spacing: CGFloat = 10
+    private var isCompactHeight: Bool {
+        verticalSizeClass == .compact
+    }
+
+    private var spacing: CGFloat {
+        isCompactHeight ? 6 : 10
+    }
+
+    private var keyHeight: CGFloat {
+        isCompactHeight ? 44 : 58
+    }
+
+    private var sideColumnWidth: CGFloat {
+        isCompactHeight ? 64 : 78
+    }
 
     var body: some View {
         VStack(spacing: spacing) {
@@ -45,11 +61,11 @@ struct NumericKeypadView: View {
                 .frame(maxWidth: .infinity)
 
                 submitKey
-                    .frame(width: 78)
+                    .frame(width: sideColumnWidth)
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.bottom, 10)
+        .padding(.horizontal, isCompactHeight ? 10 : 14)
+        .padding(.bottom, isCompactHeight ? 6 : 10)
     }
 
     private func digitKey(_ digit: Int) -> some View {
@@ -59,7 +75,9 @@ struct NumericKeypadView: View {
         } label: {
             Text("\(digit)")
                 .font(.system(.title2, design: .monospaced).weight(.medium))
-                .frame(maxWidth: .infinity, minHeight: 56, maxHeight: 64)
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
+                .frame(maxWidth: .infinity, minHeight: keyHeight, maxHeight: keyHeight + 6)
                 .background(keyFill, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         }
         .buttonStyle(KeypadPressStyle())
@@ -76,7 +94,9 @@ struct NumericKeypadView: View {
         } label: {
             Text(Locale.current.decimalSeparator ?? ".")
                 .font(.system(.title2, design: .monospaced).weight(.semibold))
-                .frame(maxWidth: .infinity, minHeight: 56, maxHeight: 64)
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
+                .frame(maxWidth: .infinity, minHeight: keyHeight, maxHeight: keyHeight + 6)
                 .background(keyFill.opacity(allowsDecimal ? 1.0 : 0.35), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         }
         .buttonStyle(KeypadPressStyle())
@@ -94,7 +114,9 @@ struct NumericKeypadView: View {
         } label: {
             Text("C")
                 .font(.system(.title3, design: .rounded).weight(.medium))
-                .frame(maxWidth: .infinity, minHeight: 56, maxHeight: 64)
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
+                .frame(maxWidth: .infinity, minHeight: keyHeight, maxHeight: keyHeight + 6)
                 .background(secondaryKeyFill, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         }
         .buttonStyle(KeypadPressStyle())
@@ -110,7 +132,9 @@ struct NumericKeypadView: View {
         } label: {
             Text("+/−")
                 .font(.system(.title3, design: .monospaced).weight(.semibold))
-                .frame(width: 78, height: 60)
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
+                .frame(width: sideColumnWidth, height: keyHeight + 2)
                 .background(
                     isNegative ? accentColor.opacity(0.22) : secondaryKeyFill,
                     in: RoundedRectangle(cornerRadius: 16, style: .continuous)
@@ -130,7 +154,7 @@ struct NumericKeypadView: View {
         } label: {
             Image(systemName: "delete.left")
                 .font(.title3.weight(.medium))
-                .frame(width: 78, height: 60)
+                .frame(width: sideColumnWidth, height: keyHeight + 2)
                 .background(secondaryKeyFill, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         }
         .buttonStyle(KeypadPressStyle())
@@ -152,7 +176,7 @@ struct NumericKeypadView: View {
         } label: {
             Image(systemName: "return")
                 .font(.title2.weight(.semibold))
-                .frame(maxWidth: .infinity, minHeight: 122, maxHeight: 138)
+                .frame(maxWidth: .infinity, minHeight: (keyHeight * 2) + spacing, maxHeight: (keyHeight * 2) + spacing + 12)
                 .background(
                     accentColor.opacity(isSubmitEnabled ? 1.0 : 0.42),
                     in: RoundedRectangle(cornerRadius: 18, style: .continuous)

@@ -11,10 +11,16 @@ struct HistoryLedgerView: View {
     @State private var editingEntry: LedgerEntry?
     @State private var undoToast: UndoToastState?
     @State private var undoDismissTask: Task<Void, Never>?
+    @State private var refreshToken: Int = 0
+
+    private var liveEntries: [LedgerEntry] {
+        let _ = refreshToken
+        return RunningTotalStore.fetchActiveEntries(for: counter.id, in: modelContext)
+    }
 
     private var sections: [LedgerSectionSnapshot] {
         LedgerCalculator.groupedHistory(
-            entries: counter.activeEntries.map(EntryValue.init),
+            entries: liveEntries.map(EntryValue.init),
             cadence: counter.resetCadence,
             weeklyStartDay: counter.weeklyStartDay,
             monthlyStartDay: counter.monthlyStartDay
@@ -36,7 +42,7 @@ struct HistoryLedgerView: View {
                             Section {
                                 ForEach(section.rows) { row in
                                     Button {
-                                        if let match = counter.activeEntries.first(where: { $0.id == row.id }) {
+                                        if let match = liveEntries.first(where: { $0.id == row.id }) {
                                             editingEntry = match
                                         }
                                     } label: {
@@ -94,7 +100,7 @@ struct HistoryLedgerView: View {
                 }
             }
             .animation(.easeInOut(duration: 0.2), value: undoToast)
-            .sheet(item: $editingEntry) { entry in
+            .sheet(item: $editingEntry, onDismiss: { refreshToken &+= 1 }) { entry in
                 EntryEditorSheet(counter: counter, entry: entry)
             }
             .onDisappear {
@@ -146,8 +152,9 @@ struct HistoryLedgerView: View {
     }
 
     private func deleteRow(_ row: LedgerRowSnapshot) {
-        guard let entry = counter.activeEntries.first(where: { $0.id == row.id }) else { return }
+        guard let entry = liveEntries.first(where: { $0.id == row.id }) else { return }
         RunningTotalStore.softDeleteEntry(entry, in: modelContext)
+        refreshToken &+= 1
         Haptics.undoAction()
 
         undoDismissTask?.cancel()
@@ -174,6 +181,7 @@ struct HistoryLedgerView: View {
         let descriptor = FetchDescriptor<LedgerEntry>(predicate: #Predicate { $0.id == entryID })
         if let entry = (try? modelContext.fetch(descriptor))?.first {
             RunningTotalStore.restoreEntry(entry, in: modelContext)
+            refreshToken &+= 1
             Haptics.undoAction()
         }
     }

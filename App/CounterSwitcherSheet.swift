@@ -172,7 +172,14 @@ struct CounterSwitcherSheet: View {
     }
 
     private func formattedTotal(for counter: Counter) -> String {
-        let total = LedgerCalculator.currentTotal(for: counter)
+        let entries = RunningTotalStore.fetchActiveEntries(for: counter.id, in: modelContext)
+            .map(EntryValue.init)
+        let total = LedgerCalculator.currentTotal(
+            entries: entries,
+            cadence: counter.resetCadence,
+            weeklyStartDay: counter.weeklyStartDay,
+            monthlyStartDay: counter.monthlyStartDay
+        )
         return DecimalFormatting.formatTotal(
             total,
             precision: counter.decimalPrecision,

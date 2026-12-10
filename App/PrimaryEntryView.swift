@@ -6,6 +6,7 @@ struct PrimaryEntryView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
 
     @Query(
         filter: #Predicate<Counter> { !$0.isArchived },
@@ -153,49 +154,37 @@ struct PrimaryEntryView: View {
                     targetProgressBar(progress: progress, accent: accent)
                 }
 
-                header(for: counter, accent: accent)
-
-                upperDisplayArea(for: counter, currentTotal: currentTotal, accent: accent)
-                    .contentShape(Rectangle())
-                    .gesture(canvasSwipeGesture)
-
-                if isEditingNote {
-                    noteEditorBar(accent: accent)
-                }
-
-                microToolbar(accent: accent)
-
-                if !isEditingNote {
-                    NumericKeypadView(
-                        allowsDecimal: counter.decimalPrecision.allowsDecimalInput,
-                        isNegative: keypad.sign == .negative,
-                        isSubmitEnabled: keypad.isSubmittable,
-                        accentColor: accent,
-                        submitForeground: counter.accentColor.buttonForeground(for: colorScheme),
-                        onDigit: { digit in
-                            dismissUndoToastImmediately()
-                            keypad.appendDigit(digit)
-                        },
-                        onDecimal: {
-                            dismissUndoToastImmediately()
-                            keypad.appendDecimalPoint()
-                        },
-                        onToggleSign: {
-                            dismissUndoToastImmediately()
-                            keypad.toggleSign()
-                        },
-                        onBackspace: {
-                            dismissUndoToastImmediately()
-                            keypad.backspace()
-                        },
-                        onClearAll: {
-                            dismissUndoToastImmediately()
-                            keypad.clear()
-                        },
-                        onSubmit: {
-                            submitEntry(for: counter)
+                if verticalSizeClass == .compact && !isEditingNote {
+                    HStack(spacing: 12) {
+                        VStack(spacing: 0) {
+                            header(for: counter, accent: accent)
+                            upperDisplayArea(for: counter, currentTotal: currentTotal, accent: accent)
+                                .contentShape(Rectangle())
+                                .gesture(canvasSwipeGesture)
+                            microToolbar(accent: accent)
                         }
-                    )
+                        .frame(maxWidth: .infinity)
+
+                        keypadSection(for: counter, accent: accent)
+                            .frame(maxWidth: .infinity)
+                    }
+                    .padding(.top, 4)
+                } else {
+                    header(for: counter, accent: accent)
+
+                    upperDisplayArea(for: counter, currentTotal: currentTotal, accent: accent)
+                        .contentShape(Rectangle())
+                        .gesture(canvasSwipeGesture)
+
+                    if isEditingNote {
+                        noteEditorBar(accent: accent)
+                    }
+
+                    microToolbar(accent: accent)
+
+                    if !isEditingNote {
+                        keypadSection(for: counter, accent: accent)
+                    }
                 }
             }
         }
@@ -212,6 +201,39 @@ struct PrimaryEntryView: View {
         .onChange(of: counter.decimalPrecisionRaw) { _, _ in
             keypad.configure(allowsDecimal: counter.decimalPrecision.allowsDecimalInput)
         }
+    }
+
+    private func keypadSection(for counter: Counter, accent: Color) -> some View {
+        NumericKeypadView(
+            allowsDecimal: counter.decimalPrecision.allowsDecimalInput,
+            isNegative: keypad.sign == .negative,
+            isSubmitEnabled: keypad.isSubmittable,
+            accentColor: accent,
+            submitForeground: counter.accentColor.buttonForeground(for: colorScheme),
+            onDigit: { digit in
+                dismissUndoToastImmediately()
+                keypad.appendDigit(digit)
+            },
+            onDecimal: {
+                dismissUndoToastImmediately()
+                keypad.appendDecimalPoint()
+            },
+            onToggleSign: {
+                dismissUndoToastImmediately()
+                keypad.toggleSign()
+            },
+            onBackspace: {
+                dismissUndoToastImmediately()
+                keypad.backspace()
+            },
+            onClearAll: {
+                dismissUndoToastImmediately()
+                keypad.clear()
+            },
+            onSubmit: {
+                submitEntry(for: counter)
+            }
+        )
     }
 
     private func targetProgressBar(progress: Double, accent: Color) -> some View {
