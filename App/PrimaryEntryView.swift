@@ -185,7 +185,10 @@ struct PrimaryEntryView: View {
                 )
             )
         }
-        .sheet(isPresented: $isShowingHistory, onDismiss: { reloadCachedEntries() }) {
+        .sheet(isPresented: $isShowingHistory, onDismiss: {
+            referenceDate = Date()
+            reloadCachedEntries()
+        }) {
             if let counter = activeCounter {
                 HistoryLedgerView(counter: counter)
             }
@@ -199,9 +202,12 @@ struct PrimaryEntryView: View {
             datePickerSheet
                 .presentationDetents([.medium, .large])
         }
-        .sheet(isPresented: $isShowingSetTotal, onDismiss: { reloadCachedEntries() }) {
+        .sheet(isPresented: $isShowingSetTotal, onDismiss: {
+            referenceDate = Date()
+            reloadCachedEntries()
+        }) {
             if let counter = activeCounter {
-                SetTotalSheet(counter: counter)
+                SetTotalSheet(counter: counter, onApplied: { referenceDate = Date() })
             }
         }
         .alert(

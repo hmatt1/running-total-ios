@@ -99,6 +99,7 @@ public enum RunningTotalStore {
         let counter = Counter(name: "Total", sortOrder: 0)
         context.insert(counter)
         try? context.save()
+        AppPreferences.registerLocallyCreatedCounter(counter.id)
         reloadWidgets(countersChanged: true)
         return counter
     }
@@ -161,8 +162,24 @@ public enum RunningTotalStore {
 
     /// Removes duplicate untouched default "Total" counters created during a multi-device
     /// CloudKit first-install race, while never removing customized counters or any counter with entries.
+    ///
+    /// Safety invariant: only counters whose IDs are in the device-local registry
+    /// (`AppPreferences.locallyCreatedCounterIDs`, populated when this install creates a
+    /// counter) are ever eligible for deletion. Counters synced in from another device
+    /// were never created here, so they are never in this device's registry and are
+    /// never pruned — even if they look like untouched empty defaults. By the same
+    /// reasoning, duplicates created before this registry existed are left alone:
+    /// with no local record of who created what, cleanup would risk deleting the
+    /// wrong device's counter, so safety takes precedence over cleanup.
     @discardableResult
     public static func pruneDuplicateEmptyDefaultCounters(in context: ModelContext) -> Int {
+        let existingIDs = Set(allCounters(in: context).map(\.id))
+        let storedLocallyCreatedIDs = AppPreferences.locallyCreatedCounterIDs
+        let cleanedLocallyCreatedIDs = storedLocallyCreatedIDs.intersection(existingIDs)
+        if cleanedLocallyCreatedIDs != storedLocallyCreatedIDs {
+            AppPreferences.locallyCreatedCounterIDs = cleanedLocallyCreatedIDs
+        }
+
         let active = activeCounters(in: context)
         guard active.count >= 2 else { return 0 }
 
@@ -194,22 +211,42 @@ public enum RunningTotalStore {
             .sorted { $0.createdAt < $1.createdAt }
         guard !untouchedDefaults.isEmpty else { return 0 }
 
+        // Only locally-created counters are prune candidates; synced-in IDs are never deleted.
+        let locallyCreatedIDs = cleanedLocallyCreatedIDs
+        let candidates = untouchedDefaults.filter { locallyCreatedIDs.contains($0.id) }
+        guard !candidates.isEmpty else { return 0 }
+
         let hasPopulatedOrCustomTotal = totalNamedCounters.contains { !isUntouchedEmptyDefault($0) }
-        // If another populated/customized "Total" exists, prune all untouched empty "Total" duplicates.
-        // If all "Total" counters are untouched empty defaults, keep the oldest one and prune the rest.
+        // Deterministic survivor: oldest "Total" overall (createdAt, then uuidString),
+        // whether or not it is a local candidate.
+        let survivor = totalNamedCounters.sorted {
+            if $0.createdAt != $1.createdAt { return $0.createdAt < $1.createdAt }
+            return $0.id.uuidString < $1.id.uuidString
+        }.first
+        // If another populated/customized "Total" exists, prune all local untouched empty candidates.
+        // Otherwise keep the survivor and prune local candidates other than it.
         let toDelete: [Counter] = hasPopulatedOrCustomTotal
-            ? untouchedDefaults
-            : Array(untouchedDefaults.dropFirst())
+            ? candidates
+            : candidates.filter { $0.id != survivor?.id }
 
         guard !toDelete.isEmpty else { return 0 }
         let deletedIDs = Set(toDelete.map(\.id))
         for dup in toDelete {
             context.delete(dup)
         }
-        try? context.save()
+        do {
+            try context.save()
+        } catch {
+            return 0
+        }
         if let lastID = AppPreferences.lastActiveCounterID, deletedIDs.contains(lastID) {
             AppPreferences.lastActiveCounterID = activeCounters(in: context).first?.id
         }
+        // Drop deleted IDs and any stale registry IDs that no longer exist.
+        let survivingIDs = Set(allCounters(in: context).map(\.id))
+        AppPreferences.locallyCreatedCounterIDs = locallyCreatedIDs
+            .subtracting(deletedIDs)
+            .intersection(survivingIDs)
         reloadWidgets(countersChanged: true)
         return toDelete.count
     }
@@ -322,14 +359,24 @@ public enum RunningTotalStore {
                 throw RunningTotalStoreError.negativeTotalBlocked
             }
         }
-        softDeleteEntry(entry, in: context)
+        try softDeleteEntry(entry, in: context)
     }
 
-    public static func softDeleteEntry(_ entry: LedgerEntry, in context: ModelContext) {
+    public static func softDeleteEntry(_ entry: LedgerEntry, in context: ModelContext) throws {
+        let oldIsSoftDeleted = entry.isSoftDeleted
+        let oldDeletedAt = entry.deletedAt
+        let oldUpdatedAt = entry.updatedAt
         entry.isSoftDeleted = true
         entry.deletedAt = Date()
         entry.updatedAt = Date()
-        try? context.save()
+        do {
+            try context.save()
+        } catch {
+            entry.isSoftDeleted = oldIsSoftDeleted
+            entry.deletedAt = oldDeletedAt
+            entry.updatedAt = oldUpdatedAt
+            throw error
+        }
         reloadWidgets()
     }
 
@@ -357,14 +404,24 @@ public enum RunningTotalStore {
                 throw RunningTotalStoreError.negativeTotalBlocked
             }
         }
-        restoreEntry(entry, in: context)
+        try restoreEntry(entry, in: context)
     }
 
-    public static func restoreEntry(_ entry: LedgerEntry, in context: ModelContext) {
+    public static func restoreEntry(_ entry: LedgerEntry, in context: ModelContext) throws {
+        let oldIsSoftDeleted = entry.isSoftDeleted
+        let oldDeletedAt = entry.deletedAt
+        let oldUpdatedAt = entry.updatedAt
         entry.isSoftDeleted = false
         entry.deletedAt = nil
         entry.updatedAt = Date()
-        try? context.save()
+        do {
+            try context.save()
+        } catch {
+            entry.isSoftDeleted = oldIsSoftDeleted
+            entry.deletedAt = oldDeletedAt
+            entry.updatedAt = oldUpdatedAt
+            throw error
+        }
         reloadWidgets()
     }
 

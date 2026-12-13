@@ -15,10 +15,20 @@ struct EntryEditorSheet: View {
     @State private var errorMessage: String?
 
     static func initialIsNegative(amount: Decimal, kind: LedgerEntryKind, allowNegativeTotals: Bool) -> Bool {
-        if kind == .set && !allowNegativeTotals {
-            return false
+        amount < 0
+    }
+
+    static func signedAmount(_ magnitude: Decimal, isNegative: Bool) -> Decimal {
+        (isNegative && magnitude != 0) ? -magnitude : magnitude
+    }
+
+    static func showsSignPicker(kind: LedgerEntryKind, allowNegativeTotals: Bool, amount: Decimal) -> Bool {
+        switch kind {
+        case .delta:
+            return true
+        case .set:
+            return allowNegativeTotals || amount < 0
         }
-        return amount < 0
     }
 
     init(counter: Counter, entry: LedgerEntry) {
@@ -55,18 +65,20 @@ struct EntryEditorSheet: View {
         NavigationStack {
             Form {
                 Section(entry.kind == .set ? "Set Total (=)" : "Value") {
-                    if entry.kind == .delta {
-                        Picker("Sign", selection: $isNegative) {
-                            Text("Add (+)").tag(false)
-                            Text("Subtract (−)").tag(true)
+                    if Self.showsSignPicker(kind: entry.kind, allowNegativeTotals: counter.allowNegativeTotals, amount: entry.amount) {
+                        if entry.kind == .delta {
+                            Picker("Sign", selection: $isNegative) {
+                                Text("Add (+)").tag(false)
+                                Text("Subtract (−)").tag(true)
+                            }
+                            .pickerStyle(.segmented)
+                        } else {
+                            Picker("Sign", selection: $isNegative) {
+                                Text("Positive / Zero").tag(false)
+                                Text("Negative (−)").tag(true)
+                            }
+                            .pickerStyle(.segmented)
                         }
-                        .pickerStyle(.segmented)
-                    } else if counter.allowNegativeTotals {
-                        Picker("Sign", selection: $isNegative) {
-                            Text("Positive / Zero").tag(false)
-                            Text("Negative (−)").tag(true)
-                        }
-                        .pickerStyle(.segmented)
                     }
 
                     TextField("Amount", text: $magnitudeText)
@@ -142,10 +154,9 @@ struct EntryEditorSheet: View {
             errorMessage = isSetEntry ? "Enter a valid number." : "Enter a valid non-zero number."
             return
         }
-        let effectiveNegative = (isSetEntry && !counter.allowNegativeTotals) ? false : isNegative
-        let signed = (effectiveNegative && unsigned != 0) ? -unsigned : unsigned
+        let signed = Self.signedAmount(unsigned, isNegative: isNegative)
 
-        if !counter.allowNegativeTotals {
+        if !counter.allowNegativeTotals && (signed != entry.amount || timestamp != entry.timestamp) {
             let liveEntries = RunningTotalStore.fetchActiveEntries(for: counter.id, in: modelContext)
                 .map(EntryValue.init)
             if LedgerCalculator.wouldEditViolateNonNegative(

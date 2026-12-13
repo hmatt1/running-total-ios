@@ -30,10 +30,10 @@ final class PersistenceAndExportTests: XCTestCase {
             XCTAssertEqual(err as? RunningTotalStoreError, .negativeTotalBlocked)
         }
 
-        RunningTotalStore.softDeleteEntry(entry, in: context)
+        try RunningTotalStore.softDeleteEntry(entry, in: context)
         XCTAssertEqual(LedgerCalculator.currentTotal(for: counter), Decimal(0))
 
-        RunningTotalStore.restoreEntry(entry, in: context)
+        try RunningTotalStore.restoreEntry(entry, in: context)
         XCTAssertEqual(LedgerCalculator.currentTotal(for: counter), Decimal(16))
 
         let csv = ExportEngine.makeCSV(counters: [counter])

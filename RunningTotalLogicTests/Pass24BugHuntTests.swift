@@ -14,7 +14,7 @@ final class Pass24BugHuntTests: XCTestCase {
 
     // MARK: - Bug 1: EntryEditorSheet stuck negative .set entry when allowNegativeTotals is disabled
     func testEntryEditorInitialIsNegativeResetsForSetEntryWhenNegativesDisabled() {
-        XCTAssertFalse(
+        XCTAssertTrue(
             EntryEditorSheet.initialIsNegative(
                 amount: Decimal(-50),
                 kind: .set,
@@ -167,6 +167,8 @@ final class Pass24BugHuntTests: XCTestCase {
 
     // MARK: - Bug 6: pruneDuplicateEmptyDefaultCounters preserves customized showKeypad / allowSubtraction
     func testPruneDoesNotDeleteDefaultCounterWithCustomizedInputOptions() throws {
+        AppPreferences.locallyCreatedCounterIDs = []
+        defer { AppPreferences.locallyCreatedCounterIDs = [] }
         let container = RunningTotalStore.makeContainer(inMemory: true)
         let context = ModelContext(container)
 
@@ -181,6 +183,7 @@ final class Pass24BugHuntTests: XCTestCase {
         context.insert(untouched)
         context.insert(customized)
         try context.save()
+        AppPreferences.registerLocallyCreatedCounter(untouched.id)
 
         let pruned = RunningTotalStore.pruneDuplicateEmptyDefaultCounters(in: context)
         XCTAssertEqual(pruned, 1)

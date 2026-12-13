@@ -27,11 +27,11 @@ final class SetTotalCheckpointTests: XCTestCase {
         XCTAssertEqual(LedgerCalculator.currentTotal(for: counter, asOf: t3, calendar: utc), Decimal(115))
 
         // Deleting an entry BEFORE the checkpoint does NOT corrupt the total after the checkpoint!
-        RunningTotalStore.softDeleteEntry(e1, in: context)
+        try RunningTotalStore.softDeleteEntry(e1, in: context)
         XCTAssertEqual(LedgerCalculator.currentTotal(for: counter, asOf: t3, calendar: utc), Decimal(115))
 
         // Undoing (soft-deleting) the checkpoint restores the delta sum (+15 since e1 was deleted)
-        RunningTotalStore.softDeleteEntry(cp, in: context)
+        try RunningTotalStore.softDeleteEntry(cp, in: context)
         XCTAssertEqual(LedgerCalculator.currentTotal(for: counter, asOf: t3, calendar: utc), Decimal(15))
     }
 

@@ -37,7 +37,7 @@ final class Pass30BugHuntTests: XCTestCase {
 
         _ = try RunningTotalStore.logEntry(for: c1, amount: Decimal(8), in: context)
         let deleted = try RunningTotalStore.logEntry(for: c1, amount: Decimal(16), in: context)
-        RunningTotalStore.softDeleteEntry(deleted, in: context)
+        try RunningTotalStore.softDeleteEntry(deleted, in: context)
         _ = try RunningTotalStore.logEntry(for: c2, amount: Decimal(500), in: context)
 
         let grouped = RunningTotalStore.fetchAllActiveEntriesGroupedByCounter(in: context)

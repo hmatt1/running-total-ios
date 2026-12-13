@@ -95,7 +95,7 @@ final class Pass2BugHuntTests: XCTestCase {
 
         let kept = try RunningTotalStore.logEntry(for: rich, amount: Decimal(string: "4.75")!, note: "Line1\nLine2, \"oat\"", in: context)
         let removed = try RunningTotalStore.logEntry(for: rich, amount: Decimal(string: "9.99")!, note: "Deleted", in: context)
-        RunningTotalStore.softDeleteEntry(removed, in: context)
+        try RunningTotalStore.softDeleteEntry(removed, in: context)
 
         let csv = ExportEngine.makeCSV(counters: [empty, rich])
         XCTAssertTrue(csv.contains("\"Line1\nLine2, \"\"oat\"\"\""))

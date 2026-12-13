@@ -140,10 +140,34 @@ public enum DecimalCodec {
         let decimalSep = locale.decimalSeparator ?? "."
         let groupingSep = locale.groupingSeparator ?? (decimalSep == "," ? "." : ",")
 
-        var normalized = raw
-            .replacingOccurrences(of: "−", with: "-")
-            .replacingOccurrences(of: " ", with: "")
-            .replacingOccurrences(of: "\u{00A0}", with: "")
+        func hasValidGroupingParts(_ parts: [String]) -> Bool {
+            guard parts.count >= 2,
+                  !parts[0].isEmpty,
+                  !parts[0].hasPrefix("0"),
+                  parts.allSatisfy({ !$0.isEmpty && $0.allSatisfy(\.isNumber) })
+            else {
+                return false
+            }
+            let isWestern = parts[0].count <= 3
+                && parts.dropFirst().allSatisfy { $0.count == 3 }
+            if isWestern {
+                return true
+            }
+            // Indian grouping (e.g. en_IN "1,00,000"): first group 1-2 digits,
+            // middle groups exactly 2 digits, last group exactly 3 digits.
+            // Only accepted for IN-region locales so en_US "1,23,456" stays invalid.
+            let isINRegion = locale.region?.identifier == "IN"
+                || locale.identifier.split(whereSeparator: { $0 == "_" || $0 == "-" }).map(String.init).contains("IN")
+            guard isINRegion, parts.count >= 3, parts[0].count <= 2 else {
+                return false
+            }
+            let middleParts = parts.dropFirst().dropLast()
+            return middleParts.allSatisfy { $0.count == 2 } && parts.last?.count == 3
+        }
+
+        let whitespaceGroupingChars: Set<Character> = [" ", "\u{00A0}", "\u{202F}", "\u{2009}"]
+
+        var normalized = raw.replacingOccurrences(of: "−", with: "-")
 
         if normalized.hasPrefix("+") {
             normalized.removeFirst()
@@ -152,19 +176,31 @@ public enum DecimalCodec {
             }
         }
 
+        let preStripUnsigned = normalized.hasPrefix("-") ? String(normalized.dropFirst()) : normalized
+        let preStripIntegerPart: String
+        if let decimalRange = preStripUnsigned.range(of: decimalSep) {
+            preStripIntegerPart = String(preStripUnsigned[..<decimalRange.lowerBound])
+        } else {
+            preStripIntegerPart = preStripUnsigned
+        }
+        if preStripIntegerPart.contains(where: { whitespaceGroupingChars.contains($0) }) {
+            let parts = preStripIntegerPart
+                .split(omittingEmptySubsequences: false, whereSeparator: { whitespaceGroupingChars.contains($0) })
+                .map(String.init)
+            guard hasValidGroupingParts(parts) else {
+                return nil
+            }
+        }
+
+        normalized = normalized
+            .replacingOccurrences(of: " ", with: "")
+            .replacingOccurrences(of: "\u{00A0}", with: "")
+
         let hasDecimalSep = normalized.contains(decimalSep)
         let hasGroupingSep = !groupingSep.isEmpty && groupingSep != decimalSep && normalized.contains(groupingSep)
 
         if hasGroupingSep {
             let unsignedPart = normalized.hasPrefix("-") ? String(normalized.dropFirst()) : normalized
-            let isWhitespaceGrouping = groupingSep.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-
-            func hasValidGrouping(_ integerPart: String) -> Bool {
-                let parts = integerPart.components(separatedBy: groupingSep)
-                return parts.count >= 2
-                    && !parts[0].isEmpty && parts[0].count <= 3 && parts[0].allSatisfy(\.isNumber)
-                    && parts.dropFirst().allSatisfy { $0.count == 3 && $0.allSatisfy(\.isNumber) }
-            }
 
             if hasDecimalSep {
                 // Both separators present: validate decimalSep appears once, groupingSep only in integer part
@@ -173,7 +209,7 @@ public enum DecimalCodec {
                     return nil
                 }
                 if decParts[0].contains(groupingSep) {
-                    guard isWhitespaceGrouping || hasValidGrouping(decParts[0]) else {
+                    guard hasValidGroupingParts(decParts[0].components(separatedBy: groupingSep)) else {
                         return nil
                     }
                 }
@@ -181,13 +217,10 @@ public enum DecimalCodec {
             } else {
                 // Only groupingSep present: only treat as grouping if it forms valid 3-digit groups
                 // (e.g. "1.234" or "1.234.567"). Otherwise (e.g. pasted "12.50" in de_DE), treat "." as decimal!
-                if hasValidGrouping(unsignedPart) {
+                if hasValidGroupingParts(unsignedPart.components(separatedBy: groupingSep)) {
                     normalized = normalized.replacingOccurrences(of: groupingSep, with: "")
                 } else if groupingSep == "." {
                     // Leave "." as decimal separator
-                } else if isWhitespaceGrouping {
-                    // Strip whitespace-like grouping separators (e.g. narrow no-break space in fr_FR)
-                    normalized = normalized.replacingOccurrences(of: groupingSep, with: "")
                 } else {
                     return nil
                 }

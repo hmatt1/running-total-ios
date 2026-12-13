@@ -91,7 +91,7 @@ def make_jwt():
     return jwt.encode(payload, private_key, algorithm="ES256", headers={"kid": os.environ["ASC_KEY_ID"], "typ": "JWT"})
 
 
-def api(method, path, body=None):
+def api(method, path, body=None, *, allow_statuses=()):
     global _token
     if _token is None:
         _token = make_jwt()
@@ -106,6 +106,9 @@ def api(method, path, body=None):
             raw = resp.read()
             return json.loads(raw) if raw else {}
     except urllib.error.HTTPError as e:
+        if e.code in allow_statuses:
+            e.read()
+            return None
         raise SystemExit(f"{method} {url} -> {e.code}\n{e.read().decode(errors='replace')}")
 
 
@@ -141,6 +144,15 @@ def select_editable_app_info(infos):
         if info.get("attributes", {}).get("appStoreState") in EDITABLE_STATES:
             return info
     return infos[0]
+
+
+def apply_review_notes(version_id):
+    detail = api("GET", f"/appStoreVersions/{version_id}/appStoreReviewDetail", allow_statuses=(404,))
+    detail_id = detail["data"]["id"] if detail and detail.get("data") and detail["data"].get("id") else None
+    if detail_id:
+        write("PATCH", f"/appStoreReviewDetails/{detail_id}", {"data": {"type": "appStoreReviewDetails", "id": detail_id, "attributes": {"notes": REVIEW_NOTES}}}, "update review notes")
+    else:
+        write("POST", "/appStoreReviewDetails", {"data": {"type": "appStoreReviewDetails", "attributes": {"notes": REVIEW_NOTES}, "relationships": {"appStoreVersion": {"data": {"type": "appStoreVersions", "id": version_id}}}}}, "create review notes")
 
 
 def main():
@@ -200,14 +212,7 @@ def main():
           {"data": {"type": "appStoreVersions", "id": version_id, "attributes": {"copyright": COPYRIGHT}}},
           "update copyright")
 
-    try:
-        review_detail = api("GET", f"/appStoreVersions/{version_id}/appStoreReviewDetail").get("data")
-        if review_detail and review_detail.get("id"):
-            write("PATCH", f"/appStoreReviewDetails/{review_detail['id']}",
-                  {"data": {"type": "appStoreReviewDetails", "id": review_detail["id"], "attributes": {"notes": REVIEW_NOTES}}},
-                  "update review notes")
-    except SystemExit:
-        print("Skipping review notes update (no existing appStoreReviewDetail found).")
+    apply_review_notes(version_id)
 
 
 if __name__ == "__main__":

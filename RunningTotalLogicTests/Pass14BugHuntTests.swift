@@ -3,6 +3,8 @@ import XCTest
 
 final class Pass14BugHuntTests: XCTestCase {
     func testSingleEmptyTotalPreservedWhenCreatingFirstCustomCounter() throws {
+        AppPreferences.locallyCreatedCounterIDs = []
+        defer { AppPreferences.locallyCreatedCounterIDs = [] }
         let container = RunningTotalStore.makeContainer(inMemory: true)
         let context = ModelContext(container)
 
@@ -11,6 +13,7 @@ final class Pass14BugHuntTests: XCTestCase {
         context.insert(defaultTotal)
         context.insert(water)
         try context.save()
+        AppPreferences.registerLocallyCreatedCounter(defaultTotal.id)
 
         let pruned = RunningTotalStore.pruneDuplicateEmptyDefaultCounters(in: context)
         XCTAssertEqual(pruned, 0)

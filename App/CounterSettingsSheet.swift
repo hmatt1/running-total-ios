@@ -451,6 +451,7 @@ struct CounterSettingsSheet: View {
                 sortOrder: nextOrder
             )
             modelContext.insert(counter)
+            AppPreferences.registerLocallyCreatedCounter(counter.id)
             try? modelContext.save()
             RunningTotalStore.reloadWidgets(countersChanged: true)
             onCreated?(counter)
