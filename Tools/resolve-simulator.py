@@ -50,18 +50,30 @@ def find_latest_ios_runtime(runtimes):
     )
 
 
-def main():
-    devicetypes = simctl_json("devicetypes")["devicetypes"]
-    iphone = find_iphone_pro_max(devicetypes)
-    ipad = find_ipad_pro(devicetypes)
-    if not iphone or not ipad:
-        print("Could not resolve a simulator device type.", file=sys.stderr)
-        sys.exit(1)
+def filter_supported_devicetypes(devicetypes, runtime):
+    supported = runtime.get("supportedDeviceTypes") if runtime else None
+    if not supported:
+        return devicetypes
+    supported_ids = {t["identifier"] for t in supported if "identifier" in t}
+    filtered = [t for t in devicetypes if t.get("identifier") in supported_ids]
+    return filtered or devicetypes
 
+
+def main():
     runtimes = simctl_json("runtimes")["runtimes"]
     runtime = find_latest_ios_runtime(runtimes)
     if not runtime:
         print("Could not resolve an iOS simulator runtime.", file=sys.stderr)
+        sys.exit(1)
+
+    devicetypes = filter_supported_devicetypes(
+        simctl_json("devicetypes")["devicetypes"],
+        runtime,
+    )
+    iphone = find_iphone_pro_max(devicetypes)
+    ipad = find_ipad_pro(devicetypes)
+    if not iphone or not ipad:
+        print("Could not resolve a simulator device type.", file=sys.stderr)
         sys.exit(1)
 
     print(f"IPHONE_TYPE={iphone['identifier']}")

@@ -23,6 +23,7 @@ jobs:
       - name: Boot Simulators
         run: |
           RESOLVED=$(python3 Tools/resolve-simulator.py)
+          echo "$RESOLVED"
           echo "$RESOLVED" >> "$GITHUB_ENV"
           eval "$RESOLVED"
 

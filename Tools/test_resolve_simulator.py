@@ -45,6 +45,23 @@ class ResolveSimulatorTests(unittest.TestCase):
         ]
         self.assertEqual(rs.find_latest_ios_runtime(runtimes)["version"], "27.10")
 
+    def test_filters_devicetypes_to_runtime_supported_devices(self):
+        devices = [
+            {"name": "iPhone 13 Pro Max", "identifier": "com.apple.CoreSimulator.SimDeviceType.iPhone-13-Pro-Max"},
+            {"name": "iPhone 17 Pro Max", "identifier": "com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro-Max"},
+        ]
+        runtime = {
+            "name": "iOS 27.0",
+            "version": "27.0",
+            "identifier": "com.apple.CoreSimulator.SimRuntime.iOS-27-0",
+            "isAvailable": True,
+            "supportedDeviceTypes": [
+                {"identifier": "com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro-Max"},
+            ],
+        }
+        supported = rs.filter_supported_devicetypes(devices, runtime)
+        self.assertEqual(rs.find_iphone_pro_max(supported)["name"], "iPhone 17 Pro Max")
+
 
 if __name__ == "__main__":
     unittest.main()
