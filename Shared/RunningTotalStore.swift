@@ -1,4 +1,5 @@
 import Foundation
+import os
 import SwiftData
 import WidgetKit
 
@@ -23,9 +24,13 @@ public enum RunningTotalStoreError: Error, LocalizedError, Equatable {
 }
 
 public enum RunningTotalStore {
+    private static let log = Logger(subsystem: "com.hmatt1.myrunningtotal", category: "Store")
+
     public static let schema = Schema([Counter.self, LedgerEntry.self])
 
     public static let sharedContainer: ModelContainer = makeContainer(inMemory: false)
+
+    public private(set) static var cloudKitStoreState: CloudKitStoreState = .notInitialized
 
     public static var onCountersChanged: (() -> Void)?
 
@@ -41,7 +46,11 @@ public enum RunningTotalStore {
                     isStoredInMemoryOnly: true,
                     cloudKitDatabase: .none
                 )
-                return try ModelContainer(for: schema, configurations: [config])
+                let container = try ModelContainer(for: schema, configurations: [config])
+                if cloudKitStoreState == .notInitialized {
+                    cloudKitStoreState = .disabledInMemory
+                }
+                return container
             }
 
             if let storeURL = AppGroup.storeURL {
@@ -55,7 +64,11 @@ public enum RunningTotalStore {
                     url: storeURL,
                     cloudKitDatabase: cloudKit
                 )
-                return try ModelContainer(for: schema, configurations: [config])
+                let container = try ModelContainer(for: schema, configurations: [config])
+                cloudKitStoreState = isAppExtension
+                    ? .disabledAppExtension
+                    : .enabled(containerID: AppGroup.cloudKitContainerIdentifier)
+                return container
             }
 
             // Fallback when running without App Group entitlement (e.g. simulator unit tests)
@@ -64,8 +77,12 @@ public enum RunningTotalStore {
                 isStoredInMemoryOnly: false,
                 cloudKitDatabase: .none
             )
-            return try ModelContainer(for: schema, configurations: [fallback])
+            let container = try ModelContainer(for: schema, configurations: [fallback])
+            cloudKitStoreState = .disabledNoAppGroup
+            return container
         } catch {
+            log.error("CloudKit ModelContainer failed; falling back to local store: \(String(describing: error), privacy: .public)")
+            cloudKitStoreState = .fallbackLocal(error: error.localizedDescription)
             // Last-resort local store without CloudKit, still preserving the shared App Group URL
             // so the main app and widget extension never diverge onto separate SQLite files.
             let localConfig: ModelConfiguration

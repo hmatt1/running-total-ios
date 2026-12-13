@@ -11,6 +11,7 @@ struct AppSettingsView: View {
 
     @State private var hapticsEnabled: Bool = AppPreferences.hapticsEnabled
     @State private var selectedScopeID: UUID? = nil // nil = All Counters
+    @ObservedObject private var syncMonitor = CloudKitSyncMonitor.shared
 
     private var targetCounters: [Counter] {
         if let id = selectedScopeID, let match = allCounters.first(where: { $0.id == id }) {
@@ -44,6 +45,8 @@ struct AppSettingsView: View {
                             AppPreferences.hapticsEnabled = newValue
                         }
                 }
+
+                iCloudSyncSection
 
                 Section {
                     Picker("Scope", selection: $selectedScopeID) {
@@ -102,11 +105,39 @@ struct AppSettingsView: View {
             }
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
+            .task {
+                await syncMonitor.refreshAccountStatus()
+            }
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }
                 }
             }
+        }
+    }
+
+    private var iCloudSyncSection: some View {
+        let summary = syncMonitor.summary
+        return Section {
+            HStack(spacing: 12) {
+                Image(systemName: summary.systemImage)
+                    .font(.body)
+                    .foregroundStyle(summary.isHealthy ? Color.accentColor : Color.orange)
+                    .frame(width: 24)
+                    .accessibilityHidden(true)
+                Text("Status")
+                Spacer()
+                Text(summary.title)
+                    .foregroundStyle(summary.isHealthy ? Color.secondary : Color.orange)
+            }
+            if let detail = summary.detail {
+                Text(detail)
+                    .font(.footnote)
+                    .foregroundStyle(summary.isHealthy ? Color.secondary : Color.orange)
+                    .textSelection(.enabled)
+            }
+        } header: {
+            Text("iCloud Sync")
         }
     }
 

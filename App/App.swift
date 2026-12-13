@@ -12,6 +12,7 @@ struct MyRunningTotalApp: App {
             Self.seedScreenshotDemoData(in: demoContainer)
             self.container = demoContainer
         } else {
+            CloudKitSyncMonitor.shared.startMonitoring()
             self.container = RunningTotalStore.sharedContainer
         }
         RunningTotalStore.onCountersChanged = {
