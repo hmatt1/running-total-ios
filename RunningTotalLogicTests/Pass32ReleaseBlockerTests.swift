@@ -131,6 +131,15 @@ final class Pass32ReleaseBlockerTests: XCTestCase {
         XCTAssertNil(DecimalCodec.parseUserInput("0,000.5", locale: us))
     }
 
+    func testParseSignedUserInputWhitespaceAfterSignAndTrailingWhitespace() {
+        let us = Locale(identifier: "en_US")
+        let de = Locale(identifier: "de_DE")
+
+        XCTAssertEqual(DecimalCodec.parseSignedUserInput("+ 8", locale: us), Decimal(8))
+        XCTAssertEqual(DecimalCodec.parseSignedUserInput("\u{2212} 5,25", locale: de), Decimal(string: "-5.25"))
+        XCTAssertEqual(DecimalCodec.parseSignedUserInput("8 ", locale: us), Decimal(8))
+    }
+
     func testParseUserInputIndianGroupingInINRegionOnly() {
         let enIN = Locale(identifier: "en_IN")
         let enUS = Locale(identifier: "en_US")

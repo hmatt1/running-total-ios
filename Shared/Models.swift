@@ -176,7 +176,17 @@ public enum DecimalCodec {
             }
         }
 
-        let preStripUnsigned = normalized.hasPrefix("-") ? String(normalized.dropFirst()) : normalized
+        let preStripUnsignedRaw = normalized.hasPrefix("-") ? String(normalized.dropFirst()) : normalized
+        // A space/grouping char between the sign and the digits (e.g. "+ 8",
+        // "− 5,25") is not grouping: trim edge whitespace-group chars so the
+        // validation below does not see an empty leading/trailing group.
+        var preStripUnsigned = preStripUnsignedRaw
+        while let first = preStripUnsigned.first, whitespaceGroupingChars.contains(first) {
+            preStripUnsigned.removeFirst()
+        }
+        while let last = preStripUnsigned.last, whitespaceGroupingChars.contains(last) {
+            preStripUnsigned.removeLast()
+        }
         let preStripIntegerPart: String
         if let decimalRange = preStripUnsigned.range(of: decimalSep) {
             preStripIntegerPart = String(preStripUnsigned[..<decimalRange.lowerBound])
