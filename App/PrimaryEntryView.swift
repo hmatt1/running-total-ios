@@ -31,7 +31,7 @@ struct PrimaryEntryView: View {
     @State private var isEditingNote: Bool = false
     @State private var isShowingDatePicker: Bool = false
     private enum TapButtonAlertMode: Equatable {
-        case edit(index: Int)
+        case edit(index: Int?)
         case add
     }
 
@@ -40,6 +40,7 @@ struct PrimaryEntryView: View {
     @State private var isShowingCounterSettings: Bool = false
     @State private var isShowingSetTotal: Bool = false
     @State private var tapButtonAlertMode: TapButtonAlertMode?
+    @State private var isShowingTapButtonAlert: Bool = false
     @State private var tapButtonAmountText: String = ""
 
     @State private var undoToast: UndoToastState?
@@ -134,6 +135,14 @@ struct PrimaryEntryView: View {
                 switchToCounterID(id)
             }
         }
+        .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in
+            let now = Date()
+            referenceDate = now
+            if !isCustomDate {
+                selectedDate = now
+            }
+            reloadCachedEntries()
+        }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {
                 let now = Date()
@@ -154,11 +163,13 @@ struct PrimaryEntryView: View {
                 let created = RunningTotalStore.ensureDefaultCounterExists(in: modelContext)
                 selectCounter(created)
             } else {
-                _ = RunningTotalStore.pruneDuplicateEmptyDefaultCounters(in: modelContext)
-                if let selected = selectedCounterID, !ids.contains(selected),
-                   let first = activeCounters.first {
+                let pruned = RunningTotalStore.pruneDuplicateEmptyDefaultCounters(in: modelContext)
+                let liveCounters = pruned > 0 ? RunningTotalStore.activeCounters(in: modelContext) : activeCounters
+                let liveIDs = liveCounters.map(\.id)
+                if let selected = selectedCounterID, !liveIDs.contains(selected),
+                   let first = liveCounters.first {
                     selectCounter(first)
-                } else if let current = activeCounter {
+                } else if let current = liveCounters.first(where: { $0.id == selectedCounterID }) ?? liveCounters.first {
                     keypad.configure(allowsDecimal: current.decimalPrecision.allowsDecimalInput)
                     reloadCachedEntries(for: current.id)
                 }
@@ -195,11 +206,9 @@ struct PrimaryEntryView: View {
         }
         .alert(
             tapButtonAlertTitle,
-            isPresented: Binding(
-                get: { tapButtonAlertMode != nil },
-                set: { if !$0 { tapButtonAlertMode = nil } }
-            )
-        ) {
+            isPresented: $isShowingTapButtonAlert,
+            presenting: tapButtonAlertMode
+        ) { mode in
             TextField("Amount (e.g. 8)", text: $tapButtonAmountText)
                 .keyboardType(
                     activeCounter?.allowSubtraction == true
@@ -207,12 +216,12 @@ struct PrimaryEntryView: View {
                         : (activeCounter?.decimalPrecision.allowsDecimalInput == false ? .numberPad : .decimalPad)
                 )
             Button("Save") {
-                commitTapButtonAlert()
+                commitTapButtonAlert(mode: mode)
             }
             Button("Cancel", role: .cancel) {
                 tapButtonAlertMode = nil
             }
-        } message: {
+        } message: { _ in
             Text("Enter the amount this button logs with one tap.")
         }
     }
@@ -355,13 +364,13 @@ struct PrimaryEntryView: View {
     private func simpleTapSection(for counter: Counter, accent: Color) -> some View {
         let buttonHeight: CGFloat = verticalSizeClass == .compact ? 52 : 64
         let configured = counter.quickPresets
-        let effectiveButtons: [Decimal] = configured.isEmpty ? [Decimal(1)] : configured
-        let positives = effectiveButtons.filter { $0 > 0 }
-        let negatives = effectiveButtons.filter { $0 < 0 }
+        let indexedConfigured: [(index: Int, amount: Decimal)] = configured.enumerated().map { ($0.offset, $0.element) }
+        let indexedPositives = indexedConfigured.filter { $0.amount > 0 }
+        let indexedNegatives = indexedConfigured.filter { $0.amount < 0 }
 
         return VStack(spacing: 8) {
-            if configured.isEmpty || (effectiveButtons.count == 1 && effectiveButtons[0] > 0) {
-                let step = effectiveButtons[0]
+            if configured.isEmpty || (configured.count == 1 && configured[0] > 0) {
+                let step = configured.first ?? Decimal(1)
                 let addLabel = DecimalFormatting.formatPreset(step, precision: counter.decimalPrecision)
                 let subLabel = DecimalFormatting.formatPreset(-step, precision: counter.decimalPrecision)
 
@@ -400,22 +409,23 @@ struct PrimaryEntryView: View {
                     .buttonStyle(.plain)
                     .foregroundStyle(counter.accentColor.buttonForeground(for: colorScheme))
                     .contextMenu {
-                        tapButtonContextMenu(for: counter, index: 0, currentAmount: step)
+                        tapButtonContextMenu(for: counter, index: configured.isEmpty ? nil : 0, currentAmount: step)
                     }
                     .accessibilityLabel("Add \(DecimalCodec.encodeForUserInput(step))")
                     .accessibilityHint("Hold to change amount or add buttons")
                     .accessibilityIdentifier("simple-add-button")
                 }
             } else if !counter.allowSubtraction {
-                let shownPositives = positives.isEmpty ? [Decimal(1)] : positives
+                let shownPositives: [(index: Int?, amount: Decimal)] = indexedPositives.isEmpty
+                    ? [(index: nil, amount: Decimal(1))]
+                    : indexedPositives.map { (index: $0.index, amount: $0.amount) }
                 HStack(spacing: 10) {
-                    ForEach(Array(shownPositives.enumerated()), id: \.offset) { idx, amount in
-                        let label = DecimalFormatting.formatPreset(amount, precision: counter.decimalPrecision)
-                        let presetIndex = configured.firstIndex(of: amount) ?? idx
+                    ForEach(Array(shownPositives.enumerated()), id: \.offset) { idx, item in
+                        let label = DecimalFormatting.formatPreset(item.amount, precision: counter.decimalPrecision)
                         Button {
                             dismissUndoToastImmediately()
                             clearInlineError()
-                            submitAmount(amount, for: counter)
+                            submitAmount(item.amount, for: counter)
                         } label: {
                             Text(label)
                                 .font(.system(.title2, design: .monospaced).weight(.semibold))
@@ -427,24 +437,23 @@ struct PrimaryEntryView: View {
                         .buttonStyle(.plain)
                         .foregroundStyle(counter.accentColor.buttonForeground(for: colorScheme))
                         .contextMenu {
-                            tapButtonContextMenu(for: counter, index: presetIndex, currentAmount: amount)
+                            tapButtonContextMenu(for: counter, index: item.index, currentAmount: item.amount)
                         }
                         .accessibilityLabel("Log \(label)")
                         .accessibilityHint("Hold to change amount or add buttons")
                         .accessibilityIdentifier(idx == 0 ? "simple-add-button" : "quick-preset-button-\(idx)")
                     }
                 }
-            } else if !negatives.isEmpty {
-                let ordered = negatives + positives
+            } else if !indexedNegatives.isEmpty {
+                let ordered = indexedNegatives + indexedPositives
                 HStack(spacing: 10) {
-                    ForEach(Array(ordered.enumerated()), id: \.offset) { idx, amount in
-                        let label = DecimalFormatting.formatPreset(amount, precision: counter.decimalPrecision)
-                        let isNeg = amount < 0
-                        let presetIndex = configured.firstIndex(of: amount) ?? idx
+                    ForEach(Array(ordered.enumerated()), id: \.offset) { idx, item in
+                        let label = DecimalFormatting.formatPreset(item.amount, precision: counter.decimalPrecision)
+                        let isNeg = item.amount < 0
                         Button {
                             dismissUndoToastImmediately()
                             clearInlineError()
-                            submitAmount(amount, for: counter)
+                            submitAmount(item.amount, for: counter)
                         } label: {
                             Text(label)
                                 .font(.system(.title2, design: .monospaced).weight(.semibold))
@@ -459,7 +468,7 @@ struct PrimaryEntryView: View {
                         .buttonStyle(.plain)
                         .foregroundStyle(isNeg ? Color.primary : counter.accentColor.buttonForeground(for: colorScheme))
                         .contextMenu {
-                            tapButtonContextMenu(for: counter, index: presetIndex, currentAmount: amount)
+                            tapButtonContextMenu(for: counter, index: item.index, currentAmount: item.amount)
                         }
                         .accessibilityLabel("Log \(label)")
                         .accessibilityHint("Hold to change amount or add buttons")
@@ -468,13 +477,12 @@ struct PrimaryEntryView: View {
                 }
             } else {
                 HStack(spacing: 10) {
-                    ForEach(Array(positives.enumerated()), id: \.offset) { idx, amount in
-                        let label = DecimalFormatting.formatPreset(amount, precision: counter.decimalPrecision)
-                        let presetIndex = configured.firstIndex(of: amount) ?? idx
+                    ForEach(Array(indexedPositives.enumerated()), id: \.offset) { idx, item in
+                        let label = DecimalFormatting.formatPreset(item.amount, precision: counter.decimalPrecision)
                         Button {
                             dismissUndoToastImmediately()
                             clearInlineError()
-                            submitAmount(amount, for: counter)
+                            submitAmount(item.amount, for: counter)
                         } label: {
                             Text(label)
                                 .font(.system(.title2, design: .monospaced).weight(.semibold))
@@ -486,7 +494,7 @@ struct PrimaryEntryView: View {
                         .buttonStyle(.plain)
                         .foregroundStyle(counter.accentColor.buttonForeground(for: colorScheme))
                         .contextMenu {
-                            tapButtonContextMenu(for: counter, index: presetIndex, currentAmount: amount)
+                            tapButtonContextMenu(for: counter, index: item.index, currentAmount: item.amount)
                         }
                         .accessibilityLabel("Log \(label)")
                         .accessibilityHint("Hold to change amount or add buttons")
@@ -495,12 +503,12 @@ struct PrimaryEntryView: View {
                 }
 
                 HStack(spacing: 10) {
-                    ForEach(Array(positives.enumerated()), id: \.offset) { _, amount in
-                        let subLabel = DecimalFormatting.formatPreset(-amount, precision: counter.decimalPrecision)
+                    ForEach(Array(indexedPositives.enumerated()), id: \.offset) { _, item in
+                        let subLabel = DecimalFormatting.formatPreset(-item.amount, precision: counter.decimalPrecision)
                         Button {
                             dismissUndoToastImmediately()
                             clearInlineError()
-                            submitAmount(-amount, for: counter)
+                            submitAmount(-item.amount, for: counter)
                         } label: {
                             Text(subLabel)
                                 .font(.system(.subheadline, design: .monospaced).weight(.semibold))
@@ -511,7 +519,7 @@ struct PrimaryEntryView: View {
                         }
                         .buttonStyle(.plain)
                         .foregroundStyle(.primary)
-                        .accessibilityLabel("Subtract \(DecimalCodec.encodeForUserInput(amount))")
+                        .accessibilityLabel("Subtract \(DecimalCodec.encodeForUserInput(item.amount))")
                     }
                 }
             }
@@ -521,10 +529,11 @@ struct PrimaryEntryView: View {
     }
 
     @ViewBuilder
-    private func tapButtonContextMenu(for counter: Counter, index: Int, currentAmount: Decimal) -> some View {
+    private func tapButtonContextMenu(for counter: Counter, index: Int?, currentAmount: Decimal) -> some View {
         Button {
-            tapButtonAmountText = DecimalCodec.encodeForUserInput(currentAmount < 0 ? -currentAmount : currentAmount)
+            tapButtonAmountText = DecimalCodec.encodeForUserInput(currentAmount)
             tapButtonAlertMode = .edit(index: index)
+            isShowingTapButtonAlert = true
         } label: {
             Label("Change Amount…", systemImage: "pencil")
         }
@@ -533,12 +542,13 @@ struct PrimaryEntryView: View {
             Button {
                 tapButtonAmountText = ""
                 tapButtonAlertMode = .add
+                isShowingTapButtonAlert = true
             } label: {
                 Label("Add Button…", systemImage: "plus.circle")
             }
         }
 
-        if !counter.quickPresets.isEmpty {
+        if let index, !counter.quickPresets.isEmpty {
             Button(role: .destructive) {
                 removeTapButton(at: index, for: counter)
             } label: {
@@ -646,6 +656,11 @@ struct PrimaryEntryView: View {
                 .animation(reduceMotion ? .easeInOut(duration: 0.15) : .snappy(duration: 0.28), value: currentTotal)
                 .modifier(ShakeEffect(animatableData: shakeTrigger))
                 .onTapGesture {
+                    if isEditingNote {
+                        isNoteFieldFocused = false
+                        isEditingNote = false
+                        return
+                    }
                     guard !counter.showKeypad else { return }
                     dismissUndoToastImmediately()
                     clearInlineError()
@@ -783,15 +798,13 @@ struct PrimaryEntryView: View {
                         asOf: referenceDate
                     )
                     if showCurrentPreview {
-                        let preview: Decimal = isCustomDate
-                            ? LedgerCalculator.currentTotal(
-                                entries: cachedEntries + [EntryValue(id: UUID(), amount: delta, timestamp: entryDate, note: "")],
-                                cadence: counter.resetCadence,
-                                weeklyStartDay: counter.weeklyStartDay,
-                                monthlyStartDay: counter.monthlyStartDay,
-                                asOf: referenceDate
-                            )
-                            : (currentTotal + delta)
+                        let preview = LedgerCalculator.currentTotal(
+                            entries: cachedEntries + [EntryValue(id: UUID(), amount: delta, timestamp: entryDate, note: "")],
+                            cadence: counter.resetCadence,
+                            weeklyStartDay: counter.weeklyStartDay,
+                            monthlyStartDay: counter.monthlyStartDay,
+                            asOf: referenceDate
+                        )
                         let previewString = DecimalFormatting.formatTotal(
                             preview,
                             precision: counter.decimalPrecision,
@@ -1052,9 +1065,9 @@ struct PrimaryEntryView: View {
         }
     }
 
-    private func commitTapButtonAlert() {
+    private func commitTapButtonAlert(mode: TapButtonAlertMode) {
         defer { tapButtonAlertMode = nil }
-        guard let counter = activeCounter, let mode = tapButtonAlertMode else { return }
+        guard let counter = activeCounter else { return }
         guard let parsed = DecimalCodec.parseSignedUserInput(tapButtonAmountText), parsed != 0 else {
             showInlineError("Enter a valid non-zero number")
             return
@@ -1063,12 +1076,14 @@ struct PrimaryEntryView: View {
         var presets = counter.quickPresets
         switch mode {
         case .edit(let index):
-            if presets.isEmpty {
-                presets = [amount]
-            } else if presets.indices.contains(index) {
+            if let index, presets.indices.contains(index) {
                 presets[index] = amount
-            } else {
+            } else if presets.isEmpty {
+                presets = [amount]
+            } else if presets.count < 3 {
                 presets.append(amount)
+            } else {
+                presets[0] = amount
             }
         case .add:
             if presets.isEmpty {
@@ -1130,7 +1145,8 @@ struct PrimaryEntryView: View {
                 entryDate,
                 cadence: counter.resetCadence,
                 weeklyStartDay: counter.weeklyStartDay,
-                monthlyStartDay: counter.monthlyStartDay
+                monthlyStartDay: counter.monthlyStartDay,
+                asOf: now
             )
             let message: String
             if inCurrentPeriod {
@@ -1200,9 +1216,17 @@ struct PrimaryEntryView: View {
         undoToast = nil
         let descriptor = FetchDescriptor<LedgerEntry>(predicate: #Predicate { $0.id == entryID })
         if let entry = (try? modelContext.fetch(descriptor))?.first {
-            RunningTotalStore.softDeleteEntry(entry, in: modelContext)
-            reloadCachedEntries()
-            Haptics.undoAction()
+            do {
+                try RunningTotalStore.trySoftDeleteEntry(entry, in: modelContext)
+                reloadCachedEntries()
+                Haptics.undoAction()
+            } catch RunningTotalStoreError.negativeTotalBlocked {
+                Haptics.negativeBlocked()
+                showInlineError("Total can't go below 0")
+            } catch {
+                Haptics.negativeBlocked()
+                showInlineError("Couldn't undo entry.")
+            }
         }
     }
 
@@ -1239,7 +1263,8 @@ struct PrimaryEntryView: View {
     }
 
     private func switchToCounterID(_ id: UUID) {
-        if let match = activeCounters.first(where: { $0.id == id }) {
+        if let match = activeCounters.first(where: { $0.id == id })
+            ?? RunningTotalStore.activeCounter(with: id, in: modelContext) {
             selectCounter(match)
         }
     }

@@ -28,12 +28,14 @@ public enum ResetPeriodCalculator {
         switch cadence {
         case .never:
             let start = calendar.startOfDay(for: date)
-            let end = calendar.date(byAdding: .day, value: 1, to: start) ?? start.addingTimeInterval(86400)
+            let rawEnd = calendar.date(byAdding: .day, value: 1, to: start) ?? start.addingTimeInterval(86400)
+            let end = calendar.startOfDay(for: rawEnd)
             return ResetPeriod(start: start, end: end, title: dayTitle(for: start, referenceNow: referenceNow, calendar: calendar))
 
         case .daily:
             let start = calendar.startOfDay(for: date)
-            let end = calendar.date(byAdding: .day, value: 1, to: start) ?? start.addingTimeInterval(86400)
+            let rawEnd = calendar.date(byAdding: .day, value: 1, to: start) ?? start.addingTimeInterval(86400)
+            let end = calendar.startOfDay(for: rawEnd)
             return ResetPeriod(start: start, end: end, title: dayTitle(for: start, referenceNow: referenceNow, calendar: calendar))
 
         case .weekly:
@@ -41,8 +43,10 @@ public enum ResetPeriodCalculator {
             let dayStart = calendar.startOfDay(for: date)
             let weekday = calendar.component(.weekday, from: dayStart)
             let delta = (weekday - clampedStart + 7) % 7
-            let start = calendar.date(byAdding: .day, value: -delta, to: dayStart) ?? dayStart
-            let end = calendar.date(byAdding: .day, value: 7, to: start) ?? start.addingTimeInterval(7 * 86400)
+            let rawStart = calendar.date(byAdding: .day, value: -delta, to: dayStart) ?? dayStart
+            let start = calendar.startOfDay(for: rawStart)
+            let rawEnd = calendar.date(byAdding: .day, value: 7, to: start) ?? start.addingTimeInterval(7 * 86400)
+            let end = calendar.startOfDay(for: rawEnd)
             return ResetPeriod(start: start, end: end, title: weekTitle(for: start, referenceNow: referenceNow, calendar: calendar))
 
         case .monthly:

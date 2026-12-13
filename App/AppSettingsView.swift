@@ -19,13 +19,18 @@ struct AppSettingsView: View {
         return allCounters
     }
 
+    static func sanitizedFilePrefix(for name: String) -> String {
+        let cleaned = name
+            .lowercased()
+            .replacingOccurrences(of: " ", with: "-")
+            .filter { $0.isLetter || $0.isNumber || $0 == "-" }
+            .trimmingCharacters(in: CharacterSet(charactersIn: "-"))
+        return cleaned.isEmpty ? "my-running-total" : cleaned
+    }
+
     private var exportFilePrefix: String {
         if let id = selectedScopeID, let match = allCounters.first(where: { $0.id == id }) {
-            let cleaned = match.name
-                .lowercased()
-                .replacingOccurrences(of: " ", with: "-")
-                .filter { $0.isLetter || $0.isNumber || $0 == "-" }
-            return cleaned.isEmpty ? "my-running-total" : cleaned
+            return Self.sanitizedFilePrefix(for: match.name)
         }
         return "my-running-total-all"
     }
@@ -44,19 +49,20 @@ struct AppSettingsView: View {
                     Picker("Scope", selection: $selectedScopeID) {
                         Text("All Counters").tag(UUID?.none)
                         ForEach(allCounters) { counter in
-                            Text(counter.name).tag(UUID?.some(counter.id))
+                            Text(counter.isArchived ? "\(counter.name) (Archived)" : counter.name)
+                                .tag(UUID?.some(counter.id))
                         }
                     }
 
                     ShareLink(
-                        item: CSVExportDocument(counters: targetCounters, filename: "\(exportFilePrefix).csv"),
+                        item: CSVExportDocument(counterIDs: targetCounters.map(\.id), filename: "\(exportFilePrefix).csv"),
                         preview: SharePreview("\(exportFilePrefix).csv")
                     ) {
                         Label("Export as CSV", systemImage: "tablecells")
                     }
 
                     ShareLink(
-                        item: JSONExportDocument(counters: targetCounters, filename: "\(exportFilePrefix).json"),
+                        item: JSONExportDocument(counterIDs: targetCounters.map(\.id), filename: "\(exportFilePrefix).json"),
                         preview: SharePreview("\(exportFilePrefix).json")
                     ) {
                         Label("Export as JSON", systemImage: "curlybraces")
@@ -124,34 +130,30 @@ struct AppSettingsView: View {
 }
 
 private struct CSVExportDocument: Transferable {
-    let csvData: Data
+    let counterIDs: [UUID]
     let filename: String
-
-    init(counters: [Counter], filename: String) {
-        self.csvData = Data(ExportEngine.makeCSV(counters: counters).utf8)
-        self.filename = filename
-    }
 
     static var transferRepresentation: some TransferRepresentation {
         DataRepresentation(exportedContentType: .commaSeparatedText) { doc in
-            doc.csvData
+            let context = ModelContext(RunningTotalStore.sharedContainer)
+            let idSet = Set(doc.counterIDs)
+            let counters = RunningTotalStore.allCounters(in: context).filter { idSet.contains($0.id) }
+            return Data(ExportEngine.makeCSV(counters: counters, in: context).utf8)
         }
         .suggestedFileName { $0.filename }
     }
 }
 
 private struct JSONExportDocument: Transferable {
-    let jsonData: Data
+    let counterIDs: [UUID]
     let filename: String
-
-    init(counters: [Counter], filename: String) {
-        self.jsonData = (try? ExportEngine.makeJSON(counters: counters)) ?? Data("[]".utf8)
-        self.filename = filename
-    }
 
     static var transferRepresentation: some TransferRepresentation {
         DataRepresentation(exportedContentType: .json) { doc in
-            doc.jsonData
+            let context = ModelContext(RunningTotalStore.sharedContainer)
+            let idSet = Set(doc.counterIDs)
+            let counters = RunningTotalStore.allCounters(in: context).filter { idSet.contains($0.id) }
+            return (try? ExportEngine.makeJSON(counters: counters, in: context)) ?? Data("[]".utf8)
         }
         .suggestedFileName { $0.filename }
     }

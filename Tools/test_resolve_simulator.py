@@ -39,10 +39,11 @@ class ResolveSimulatorTests(unittest.TestCase):
 
         runtimes = [
             {"name": "iOS 26.0", "version": "26.0", "identifier": "com.apple.CoreSimulator.SimRuntime.iOS-26-0", "isAvailable": True},
-            {"name": "iOS 27.0", "version": "27.0", "identifier": "com.apple.CoreSimulator.SimRuntime.iOS-27-0", "isAvailable": True},
+            {"name": "iOS 27.9", "version": "27.9", "identifier": "com.apple.CoreSimulator.SimRuntime.iOS-27-9", "isAvailable": True},
+            {"name": "iOS 27.10", "version": "27.10", "identifier": "com.apple.CoreSimulator.SimRuntime.iOS-27-10", "isAvailable": True},
             {"name": "iOS 28.0", "version": "28.0", "identifier": "com.apple.CoreSimulator.SimRuntime.iOS-28-0", "isAvailable": False},
         ]
-        self.assertEqual(rs.find_latest_ios_runtime(runtimes)["version"], "27.0")
+        self.assertEqual(rs.find_latest_ios_runtime(runtimes)["version"], "27.10")
 
 
 if __name__ == "__main__":

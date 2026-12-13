@@ -13,7 +13,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Install dependencies
-        run: pip install pyjwt cryptography
+        run: pip install -r Tools/requirements.txt
 
       - name: Push listing to App Store Connect
         env:
@@ -22,6 +22,6 @@ jobs:
           ASC_PRIVATE_KEY_PATH: ./AuthKey.p8
           P8_KEY: ${{ secrets.ADMIN_APPSTORE_P8_KEY }}
         run: |
+          trap 'rm -f ./AuthKey.p8' EXIT
           echo "$P8_KEY" > ./AuthKey.p8
           python3 Tools/app-store-connect.py --apply
-          rm ./AuthKey.p8

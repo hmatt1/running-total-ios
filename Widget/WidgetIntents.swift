@@ -110,25 +110,26 @@ public struct LogPresetWidgetIntent: AppIntent {
         }
 
         let context = ModelContext(RunningTotalStore.sharedContainer)
-        if let counter = RunningTotalStore.counter(with: uuid, in: context) {
-            guard !counter.isArchived else {
-                RunningTotalStore.reloadWidgets()
-                return .result()
-            }
-            do {
-                _ = try RunningTotalStore.logEntry(
-                    for: counter,
-                    amount: amount,
-                    timestamp: Date(),
-                    note: "",
-                    in: context
-                )
-                Haptics.widgetTrigger()
-            } catch RunningTotalStoreError.negativeTotalBlocked {
-                Haptics.negativeBlocked()
-            } catch {
-                // Ignore transient errors in widget extension
-            }
+        guard let counter = RunningTotalStore.counter(with: uuid, in: context),
+              !counter.isArchived,
+              amount > 0 || counter.allowSubtraction
+        else {
+            RunningTotalStore.reloadWidgets()
+            return .result()
+        }
+        do {
+            _ = try RunningTotalStore.logEntry(
+                for: counter,
+                amount: amount,
+                timestamp: Date(),
+                note: "",
+                in: context
+            )
+            Haptics.widgetTrigger()
+        } catch RunningTotalStoreError.negativeTotalBlocked {
+            Haptics.negativeBlocked()
+        } catch {
+            // Ignore transient errors in widget extension
         }
         return .result()
     }
@@ -172,9 +173,15 @@ public struct OpenCounterControlIntent: AppIntent {
     }
 
     public func perform() async throws -> some IntentResult {
-        if let uuid = UUID(uuidString: counterID) {
-            AppPreferences.pendingDeepLinkCounterID = uuid
-            AppPreferences.lastActiveCounterID = uuid
+        guard let uuid = UUID(uuidString: counterID) else {
+            return .result()
+        }
+        let context = ModelContext(RunningTotalStore.sharedContainer)
+        if let active = RunningTotalStore.activeCounter(with: uuid, in: context) {
+            AppPreferences.pendingDeepLinkCounterID = active.id
+            AppPreferences.lastActiveCounterID = active.id
+        } else {
+            RunningTotalStore.reloadWidgets()
         }
         return .result()
     }

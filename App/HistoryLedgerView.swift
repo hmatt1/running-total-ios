@@ -6,6 +6,7 @@ struct HistoryLedgerView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
 
     let counter: Counter
 
@@ -13,6 +14,9 @@ struct HistoryLedgerView: View {
     @State private var isShowingSetTotal: Bool = false
     @State private var undoToast: UndoToastState?
     @State private var undoDismissTask: Task<Void, Never>?
+    @State private var errorAlertTitle: String = ""
+    @State private var errorAlertMessage: String?
+    @State private var isShowingErrorAlert: Bool = false
     @State private var refreshToken: Int = 0
 
     private var liveEntries: [LedgerEntry] {
@@ -121,6 +125,25 @@ struct HistoryLedgerView: View {
             .onDisappear {
                 undoDismissTask?.cancel()
             }
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .active {
+                    refreshToken &+= 1
+                }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in
+                refreshToken &+= 1
+            }
+            .alert(
+                errorAlertTitle,
+                isPresented: $isShowingErrorAlert,
+                presenting: errorAlertMessage
+            ) { _ in
+                Button("OK", role: .cancel) {
+                    errorAlertMessage = nil
+                }
+            } message: { message in
+                Text(message)
+            }
         }
     }
 
@@ -183,7 +206,21 @@ struct HistoryLedgerView: View {
 
     private func deleteRow(_ row: LedgerRowSnapshot) {
         guard let entry = liveEntries.first(where: { $0.id == row.id }) else { return }
-        RunningTotalStore.softDeleteEntry(entry, in: modelContext)
+        do {
+            try RunningTotalStore.trySoftDeleteEntry(entry, in: modelContext)
+        } catch RunningTotalStoreError.negativeTotalBlocked {
+            Haptics.negativeBlocked()
+            errorAlertTitle = "Cannot Delete Entry"
+            errorAlertMessage = "Deleting this entry would make a period total negative."
+            isShowingErrorAlert = true
+            return
+        } catch {
+            Haptics.negativeBlocked()
+            errorAlertTitle = "Cannot Delete Entry"
+            errorAlertMessage = "Could not delete entry."
+            isShowingErrorAlert = true
+            return
+        }
         refreshToken &+= 1
         Haptics.undoAction()
 
@@ -220,9 +257,21 @@ struct HistoryLedgerView: View {
         undoToast = nil
         let descriptor = FetchDescriptor<LedgerEntry>(predicate: #Predicate { $0.id == entryID })
         if let entry = (try? modelContext.fetch(descriptor))?.first {
-            RunningTotalStore.restoreEntry(entry, in: modelContext)
-            refreshToken &+= 1
-            Haptics.undoAction()
+            do {
+                try RunningTotalStore.tryRestoreEntry(entry, in: modelContext)
+                refreshToken &+= 1
+                Haptics.undoAction()
+            } catch RunningTotalStoreError.negativeTotalBlocked {
+                Haptics.negativeBlocked()
+                errorAlertTitle = "Cannot Restore Entry"
+                errorAlertMessage = "Restoring this entry would make a period total negative."
+                isShowingErrorAlert = true
+            } catch {
+                Haptics.negativeBlocked()
+                errorAlertTitle = "Cannot Restore Entry"
+                errorAlertMessage = "Could not restore entry."
+                isShowingErrorAlert = true
+            }
         }
     }
 }

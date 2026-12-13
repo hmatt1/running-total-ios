@@ -6,6 +6,7 @@ public enum RunningTotalStoreError: Error, LocalizedError, Equatable {
     case zeroAmount
     case negativeTotalBlocked
     case counterNotFound
+    case counterArchived
 
     public var errorDescription: String? {
         switch self {
@@ -15,6 +16,8 @@ public enum RunningTotalStoreError: Error, LocalizedError, Equatable {
             return "Negative totals are disabled for this counter."
         case .counterNotFound:
             return "Counter not found."
+        case .counterArchived:
+            return "This counter is archived."
         }
     }
 }
@@ -96,7 +99,7 @@ public enum RunningTotalStore {
         let counter = Counter(name: "Total", sortOrder: 0)
         context.insert(counter)
         try? context.save()
-        reloadWidgets()
+        reloadWidgets(countersChanged: true)
         return counter
     }
 
@@ -128,14 +131,32 @@ public enum RunningTotalStore {
         return (try? context.fetch(descriptor))?.first
     }
 
-    /// Fetches non-deleted entries directly from the persistent store so cross-process
-    /// widget/intent writes are always reflected immediately without stale relationship caches.
-    public static func fetchActiveEntries(for counterID: UUID, in context: ModelContext) -> [LedgerEntry] {
+    public static func activeCounter(with id: UUID, in context: ModelContext) -> Counter? {
+        guard let match = counter(with: id, in: context), !match.isArchived else {
+            return nil
+        }
+        return match
+    }
+
+    /// Fetches all non-deleted entries in a single query grouped by counter ID.
+    public static func fetchAllActiveEntriesGroupedByCounter(in context: ModelContext) -> [UUID: [LedgerEntry]] {
         let descriptor = FetchDescriptor<LedgerEntry>(
             predicate: #Predicate { !$0.isSoftDeleted }
         )
         let all = (try? context.fetch(descriptor)) ?? []
-        return all.filter { $0.counter?.id == counterID }
+        var grouped: [UUID: [LedgerEntry]] = [:]
+        for entry in all {
+            if let counterID = entry.counter?.id {
+                grouped[counterID, default: []].append(entry)
+            }
+        }
+        return grouped
+    }
+
+    /// Fetches non-deleted entries directly from the persistent store so cross-process
+    /// widget/intent writes are always reflected immediately without stale relationship caches.
+    public static func fetchActiveEntries(for counterID: UUID, in context: ModelContext) -> [LedgerEntry] {
+        fetchAllActiveEntriesGroupedByCounter(in: context)[counterID] ?? []
     }
 
     /// Removes duplicate untouched default "Total" counters created during a multi-device
@@ -145,15 +166,23 @@ public enum RunningTotalStore {
         let active = activeCounters(in: context)
         guard active.count >= 2 else { return 0 }
 
+        let allEntriesDescriptor = FetchDescriptor<LedgerEntry>()
+        let allEntries = (try? context.fetch(allEntriesDescriptor)) ?? []
+        let counterIDsWithEntries = Set(allEntries.compactMap { $0.counter?.id })
+
         func isUntouchedEmptyDefault(_ c: Counter) -> Bool {
             c.name == "Total"
                 && c.unitLabel.isEmpty
+                && c.unitPosition == .suffix
                 && c.targetValueString == nil
                 && c.quickPresets.isEmpty
                 && c.resetCadence == .never
                 && c.accentColor == .slateBlue
                 && c.decimalPrecision == .auto
+                && c.showKeypad == false
+                && c.allowSubtraction == false
                 && c.allowNegativeTotals == true
+                && !counterIDsWithEntries.contains(c.id)
                 && (c.entries ?? []).isEmpty
         }
 
@@ -181,6 +210,7 @@ public enum RunningTotalStore {
         if let lastID = AppPreferences.lastActiveCounterID, deletedIDs.contains(lastID) {
             AppPreferences.lastActiveCounterID = activeCounters(in: context).first?.id
         }
+        reloadWidgets(countersChanged: true)
         return toDelete.count
     }
 
@@ -196,8 +226,9 @@ public enum RunningTotalStore {
         guard !amount.isNaN, amount != 0 else {
             throw RunningTotalStoreError.zeroAmount
         }
+        let liveEntries = fetchActiveEntries(for: counter.id, in: context).map(EntryValue.init)
         if LedgerCalculator.wouldViolateNonNegative(
-            entries: counter.activeEntries.map(EntryValue.init),
+            entries: liveEntries,
             adding: amount,
             at: timestamp,
             allowNegativeTotals: counter.allowNegativeTotals,
@@ -238,8 +269,9 @@ public enum RunningTotalStore {
         guard !value.isNaN else {
             throw RunningTotalStoreError.zeroAmount
         }
+        let liveEntries = fetchActiveEntries(for: counter.id, in: context).map(EntryValue.init)
         if LedgerCalculator.wouldViolateNonNegative(
-            entries: counter.activeEntries.map(EntryValue.init),
+            entries: liveEntries,
             adding: value,
             at: timestamp,
             kind: .set,
@@ -270,12 +302,62 @@ public enum RunningTotalStore {
         return entry
     }
 
+    public static func trySoftDeleteEntry(
+        _ entry: LedgerEntry,
+        in context: ModelContext,
+        calendar: Calendar = .current
+    ) throws {
+        guard !entry.isSoftDeleted else { return }
+        if let counter = entry.counter, !counter.allowNegativeTotals {
+            let liveEntries = fetchActiveEntries(for: counter.id, in: context).map(EntryValue.init)
+            if LedgerCalculator.wouldDeleteViolateNonNegative(
+                allEntries: liveEntries,
+                deletingID: entry.id,
+                allowNegativeTotals: false,
+                cadence: counter.resetCadence,
+                weeklyStartDay: counter.weeklyStartDay,
+                monthlyStartDay: counter.monthlyStartDay,
+                calendar: calendar
+            ) {
+                throw RunningTotalStoreError.negativeTotalBlocked
+            }
+        }
+        softDeleteEntry(entry, in: context)
+    }
+
     public static func softDeleteEntry(_ entry: LedgerEntry, in context: ModelContext) {
         entry.isSoftDeleted = true
         entry.deletedAt = Date()
         entry.updatedAt = Date()
         try? context.save()
         reloadWidgets()
+    }
+
+    public static func tryRestoreEntry(
+        _ entry: LedgerEntry,
+        in context: ModelContext,
+        calendar: Calendar = .current
+    ) throws {
+        guard entry.isSoftDeleted else { return }
+        if let counter = entry.counter, !counter.allowNegativeTotals {
+            let liveEntries = fetchActiveEntries(for: counter.id, in: context).map(EntryValue.init)
+            if LedgerCalculator.wouldViolateNonNegative(
+                entries: liveEntries,
+                adding: entry.amount,
+                at: entry.timestamp,
+                kind: entry.kind,
+                id: entry.id,
+                createdAt: entry.createdAt,
+                allowNegativeTotals: false,
+                cadence: counter.resetCadence,
+                weeklyStartDay: counter.weeklyStartDay,
+                monthlyStartDay: counter.monthlyStartDay,
+                calendar: calendar
+            ) {
+                throw RunningTotalStoreError.negativeTotalBlocked
+            }
+        }
+        restoreEntry(entry, in: context)
     }
 
     public static func restoreEntry(_ entry: LedgerEntry, in context: ModelContext) {
@@ -294,7 +376,7 @@ public enum RunningTotalStore {
         if AppPreferences.lastActiveCounterID == archivedID {
             AppPreferences.lastActiveCounterID = fallback.id
         }
-        reloadWidgets()
+        reloadWidgets(countersChanged: true)
     }
 
     public static func unarchiveCounter(_ counter: Counter, in context: ModelContext) {
@@ -302,7 +384,7 @@ public enum RunningTotalStore {
         counter.isArchived = false
         counter.sortOrder = nextOrder
         try? context.save()
-        reloadWidgets()
+        reloadWidgets(countersChanged: true)
     }
 
     public static func deleteCounter(_ counter: Counter, in context: ModelContext) {
@@ -313,14 +395,16 @@ public enum RunningTotalStore {
         if AppPreferences.lastActiveCounterID == deletedID {
             AppPreferences.lastActiveCounterID = fallback.id
         }
-        reloadWidgets()
+        reloadWidgets(countersChanged: true)
     }
 
-    public static func reloadWidgets() {
+    public static func reloadWidgets(countersChanged: Bool = false) {
         WidgetCenter.shared.reloadAllTimelines()
         #if canImport(WidgetKit)
         ControlCenter.shared.reloadAllControls()
         #endif
-        onCountersChanged?()
+        if countersChanged {
+            onCountersChanged?()
+        }
     }
 }

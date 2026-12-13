@@ -69,6 +69,8 @@ def main():
     prefix = ""
     if "--prefix" in args:
         i = args.index("--prefix")
+        if i + 1 >= len(args):
+            raise SystemExit("Usage: organize-screenshots.py <export-dir> <dest-dir> [--prefix name]")
         prefix = args[i + 1] + "-"
         del args[i:i + 2]
 

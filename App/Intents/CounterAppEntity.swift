@@ -84,16 +84,21 @@ public struct LedgerEntryAppEntity: AppEntity, Identifiable, Sendable {
     @Property(title: "Note")
     public var note: String
 
-    public init(id: UUID, amount: Double, date: Date, note: String) {
+    @Property(title: "Kind")
+    public var kind: String
+
+    public init(id: UUID, amount: Double, date: Date, note: String, kind: String = LedgerEntryKind.delta.rawValue) {
         self.id = id
         self.amount = amount
         self.date = date
         self.note = note
+        self.kind = kind
     }
 
     public var displayRepresentation: DisplayRepresentation {
         let subtitle = note.isEmpty ? date.formatted(date: .abbreviated, time: .shortened) : note
-        return DisplayRepresentation(title: "\(amount)", subtitle: "\(subtitle)")
+        let title = kind == LedgerEntryKind.set.rawValue ? "= \(amount)" : "\(amount)"
+        return DisplayRepresentation(title: "\(title)", subtitle: "\(subtitle)")
     }
 }
 
@@ -112,7 +117,8 @@ public struct LedgerEntryAppEntityQuery: EntityQuery {
                     id: $0.id,
                     amount: NSDecimalNumber(decimal: $0.amount).doubleValue,
                     date: $0.timestamp,
-                    note: $0.note
+                    note: $0.note,
+                    kind: $0.kindRaw
                 )
             }
     }

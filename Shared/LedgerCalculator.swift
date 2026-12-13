@@ -139,7 +139,8 @@ public enum LedgerCalculator {
             return chronologicalSum(entries)
         case .today:
             let start = calendar.startOfDay(for: asOf)
-            let end = calendar.date(byAdding: .day, value: 1, to: start) ?? start.addingTimeInterval(86400)
+            let rawEnd = calendar.date(byAdding: .day, value: 1, to: start) ?? start.addingTimeInterval(86400)
+            let end = calendar.startOfDay(for: rawEnd)
             return chronologicalSum(entries.filter { $0.timestamp >= start && $0.timestamp < end })
         case .currentPeriod:
             guard let interval = ResetPeriodCalculator.activePeriodInterval(
@@ -243,6 +244,8 @@ public enum LedgerCalculator {
         adding amount: Decimal,
         at timestamp: Date,
         kind: LedgerEntryKind = .delta,
+        id: UUID = UUID(),
+        createdAt: Date = Date(),
         allowNegativeTotals: Bool,
         cadence: ResetCadence,
         weeklyStartDay: Int = 1,
@@ -253,7 +256,7 @@ public enum LedgerCalculator {
         if kind == .set && amount < 0 {
             return true
         }
-        let candidate = EntryValue(id: UUID(), amount: amount, timestamp: timestamp, note: "", kind: kind, createdAt: Date())
+        let candidate = EntryValue(id: id, amount: amount, timestamp: timestamp, note: "", kind: kind, createdAt: createdAt)
         let resultingTotal = currentTotal(
             entries: entries + [candidate],
             cadence: cadence,
@@ -281,12 +284,14 @@ public enum LedgerCalculator {
         let original = allEntries.first(where: { $0.id == editingID })
         let otherEntries = allEntries.filter { $0.id != editingID }
 
-        // Check destination period with the edited entry included
+        // Check destination period with the edited entry included, preserving original createdAt & id
         if wouldViolateNonNegative(
             entries: otherEntries,
             adding: newAmount,
             at: newTimestamp,
             kind: newKind,
+            id: editingID,
+            createdAt: original?.createdAt ?? Date(),
             allowNegativeTotals: false,
             cadence: cadence,
             weeklyStartDay: weeklyStartDay,
@@ -329,6 +334,29 @@ public enum LedgerCalculator {
         return false
     }
 
+    public static func wouldDeleteViolateNonNegative(
+        allEntries: [EntryValue],
+        deletingID: UUID,
+        allowNegativeTotals: Bool,
+        cadence: ResetCadence,
+        weeklyStartDay: Int = 1,
+        monthlyStartDay: Int = 1,
+        calendar: Calendar = .current
+    ) -> Bool {
+        guard !allowNegativeTotals else { return false }
+        guard let target = allEntries.first(where: { $0.id == deletingID }) else { return false }
+        let remaining = allEntries.filter { $0.id != deletingID }
+        let resultingTotal = currentTotal(
+            entries: remaining,
+            cadence: cadence,
+            weeklyStartDay: weeklyStartDay,
+            monthlyStartDay: monthlyStartDay,
+            asOf: target.timestamp,
+            calendar: calendar
+        )
+        return resultingTotal < 0
+    }
+
     /// Filters entries within [startDate, endDate]. When both endpoints are exact midnight
     /// (as passed by Shortcuts date-only pickers, e.g. Dec 9 .. Dec 9), includes the entire end day.
     public static func entriesInDateRange(
@@ -344,7 +372,8 @@ public enum LedgerCalculator {
         let upperIsMidnight = calendar.startOfDay(for: upper) == upper
 
         if lowerIsMidnight && upperIsMidnight,
-           let exclusiveEnd = calendar.date(byAdding: .day, value: 1, to: upper) {
+           let rawEnd = calendar.date(byAdding: .day, value: 1, to: upper) {
+            let exclusiveEnd = calendar.startOfDay(for: rawEnd)
             return entries
                 .filter { $0.timestamp >= lower && $0.timestamp < exclusiveEnd }
                 .sorted { $0.timestamp > $1.timestamp }

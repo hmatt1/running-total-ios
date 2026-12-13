@@ -24,3 +24,35 @@ Modeled on [`hmatt1/ios-shortcut-launcher-widget`](https://github.com/hmatt1/ios
 3. Add GitHub Actions secrets (`IOS_DIST_CERT_P12_BASE64`, `IOS_DIST_CERT_PASSWORD`, `IOS_PROFILE_APP_BASE64`, `IOS_PROFILE_WIDGET_BASE64`, `APPSTORE_KEY_ID`, `APPSTORE_ISSUER_ID`, `APPSTORE_P8_KEY`).
 4. Push to `main` to run `RunningTotalLogicTests`, archive, sign, and upload to TestFlight.
 5. **One-time CloudKit Production Schema Deploy**: Before TestFlight/App Store builds sync across devices via iCloud, run a Debug build once (to auto-create `CD_Counter` and `CD_LedgerEntry` in the Development environment of `iCloud.com.hmatt1.myrunningtotal`), then open [CloudKit Console](https://icloud.developer.apple.com/) → `iCloud.com.hmatt1.myrunningtotal` → **Schema** → **Deploy Schema Changes…** to Production.
+
+## Local development
+
+Prerequisites (macOS):
+
+- Xcode 27
+- [`xcodegen`](https://github.com/yonaskolb/XcodeGen) and `ldid`, e.g. via Homebrew:
+
+  ```bash
+  brew install xcodegen ldid
+  ```
+
+Generate the Xcode project (the `.xcodeproj` is generated from `project.yml` and is not committed):
+
+```bash
+xcodegen generate
+```
+
+Run the Swift logic tests:
+
+```bash
+xcodebuild test -project MyRunningTotal.xcodeproj -scheme MyRunningTotal -only-testing:RunningTotalLogicTests -destination "platform=iOS Simulator,name=<SIM>,OS=latest"
+```
+
+(Replace `<SIM>` with an available iOS Simulator name.)
+
+Install the Python tooling dependencies and run the Python tests:
+
+```bash
+pip install -r Tools/requirements.txt
+python3 -m unittest discover -s Tools -p 'test_*.py'
+```

@@ -41,6 +41,17 @@ public struct CounterWidgetSnapshot: Identifiable, Sendable {
         self.quickPresets = quickPresets
     }
 
+    public var primaryPositiveAmount: Decimal {
+        quickPresets.first(where: { $0 > 0 }) ?? Decimal(1)
+    }
+
+    public var controlCenterAmount: Decimal {
+        if allowSubtraction {
+            return quickPresets.first ?? Decimal(1)
+        }
+        return primaryPositiveAmount
+    }
+
     public static let placeholder = CounterWidgetSnapshot(
         id: UUID(),
         name: "Water",
@@ -67,8 +78,36 @@ public struct MultiCounterTimelineEntry: TimelineEntry {
 }
 
 public enum WidgetSnapshotLoader {
-    public static func makeSnapshot(from counter: Counter, asOf: Date = Date()) -> CounterWidgetSnapshot {
-        let total = LedgerCalculator.currentTotal(for: counter, asOf: asOf)
+    public static func makeSnapshot(
+        from counter: Counter,
+        asOf: Date = Date(),
+        calendar: Calendar = .current,
+        entries: [EntryValue]? = nil,
+        in context: ModelContext? = nil
+    ) -> CounterWidgetSnapshot {
+        let total: Decimal
+        if let entries {
+            total = LedgerCalculator.currentTotal(
+                entries: entries,
+                cadence: counter.resetCadence,
+                weeklyStartDay: counter.weeklyStartDay,
+                monthlyStartDay: counter.monthlyStartDay,
+                asOf: asOf,
+                calendar: calendar
+            )
+        } else if let context {
+            let fetched = RunningTotalStore.fetchActiveEntries(for: counter.id, in: context).map(EntryValue.init)
+            total = LedgerCalculator.currentTotal(
+                entries: fetched,
+                cadence: counter.resetCadence,
+                weeklyStartDay: counter.weeklyStartDay,
+                monthlyStartDay: counter.monthlyStartDay,
+                asOf: asOf,
+                calendar: calendar
+            )
+        } else {
+            total = LedgerCalculator.currentTotal(for: counter, asOf: asOf, calendar: calendar)
+        }
         let formatted = DecimalFormatting.formatTotal(
             total,
             precision: counter.decimalPrecision,
@@ -110,14 +149,15 @@ public enum WidgetSnapshotLoader {
     public static func loadSingle(
         preferredID: UUID?,
         asOf: Date = Date(),
+        calendar: Calendar = .current,
         in context: ModelContext = ModelContext(RunningTotalStore.sharedContainer)
     ) -> CounterWidgetSnapshot {
         let active = RunningTotalStore.activeCounters(in: context)
         if let preferredID, let match = active.first(where: { $0.id == preferredID }) {
-            return makeSnapshot(from: match, asOf: asOf)
+            return makeSnapshot(from: match, asOf: asOf, calendar: calendar, in: context)
         }
         if let first = active.first {
-            return makeSnapshot(from: first, asOf: asOf)
+            return makeSnapshot(from: first, asOf: asOf, calendar: calendar, in: context)
         }
         return .placeholder
     }
@@ -125,6 +165,7 @@ public enum WidgetSnapshotLoader {
     public static func loadMulti(
         preferredIDs: [UUID],
         asOf: Date = Date(),
+        calendar: Calendar = .current,
         in context: ModelContext = ModelContext(RunningTotalStore.sharedContainer)
     ) -> [CounterWidgetSnapshot] {
         let active = RunningTotalStore.activeCounters(in: context)
@@ -139,13 +180,48 @@ public enum WidgetSnapshotLoader {
         if chosen.isEmpty {
             chosen = Array(active.prefix(4))
         }
-        return chosen.prefix(4).map { makeSnapshot(from: $0, asOf: asOf) }
+        let grouped = RunningTotalStore.fetchAllActiveEntriesGroupedByCounter(in: context)
+        return chosen.prefix(4).map { counter in
+            let entries = (grouped[counter.id] ?? []).map(EntryValue.init)
+            return makeSnapshot(from: counter, asOf: asOf, calendar: calendar, entries: entries)
+        }
     }
 
     /// Computes next midnight so daily/weekly/monthly counters refresh automatically at reset boundaries.
     public static func nextRefreshDate(after date: Date = Date(), calendar: Calendar = .current) -> Date {
         let startOfDay = calendar.startOfDay(for: date)
-        return calendar.date(byAdding: .day, value: 1, to: startOfDay) ?? date.addingTimeInterval(3600)
+        let rawNext = calendar.date(byAdding: .day, value: 1, to: startOfDay) ?? date.addingTimeInterval(3600)
+        return calendar.startOfDay(for: rawNext)
+    }
+
+    public static func singleTimelineEntries(
+        preferredID: UUID?,
+        now: Date = Date(),
+        calendar: Calendar = .current,
+        in context: ModelContext = ModelContext(RunningTotalStore.sharedContainer)
+    ) -> [SingleCounterTimelineEntry] {
+        let nextRefresh = nextRefreshDate(after: now, calendar: calendar)
+        let currentSnap = loadSingle(preferredID: preferredID, asOf: now, calendar: calendar, in: context)
+        let midnightSnap = loadSingle(preferredID: preferredID, asOf: nextRefresh, calendar: calendar, in: context)
+        return [
+            SingleCounterTimelineEntry(date: now, counter: currentSnap),
+            SingleCounterTimelineEntry(date: nextRefresh, counter: midnightSnap)
+        ]
+    }
+
+    public static func multiTimelineEntries(
+        preferredIDs: [UUID],
+        now: Date = Date(),
+        calendar: Calendar = .current,
+        in context: ModelContext = ModelContext(RunningTotalStore.sharedContainer)
+    ) -> [MultiCounterTimelineEntry] {
+        let nextRefresh = nextRefreshDate(after: now, calendar: calendar)
+        let currentSnaps = loadMulti(preferredIDs: preferredIDs, asOf: now, calendar: calendar, in: context)
+        let midnightSnaps = loadMulti(preferredIDs: preferredIDs, asOf: nextRefresh, calendar: calendar, in: context)
+        return [
+            MultiCounterTimelineEntry(date: now, counters: currentSnaps),
+            MultiCounterTimelineEntry(date: nextRefresh, counters: midnightSnaps)
+        ]
     }
 }
 
@@ -163,10 +239,9 @@ public struct SingleCounterProvider: AppIntentTimelineProvider {
 
     public func timeline(for configuration: SelectSingleCounterIntent, in context: Context) async -> Timeline<SingleCounterTimelineEntry> {
         let now = Date()
-        let snap = WidgetSnapshotLoader.loadSingle(preferredID: configuration.counter?.id, asOf: now)
-        let entry = SingleCounterTimelineEntry(date: now, counter: snap)
+        let entries = WidgetSnapshotLoader.singleTimelineEntries(preferredID: configuration.counter?.id, now: now)
         let nextRefresh = WidgetSnapshotLoader.nextRefreshDate(after: now)
-        return Timeline(entries: [entry], policy: .after(nextRefresh))
+        return Timeline(entries: entries, policy: .after(nextRefresh))
     }
 }
 
@@ -184,9 +259,8 @@ public struct MultiCounterProvider: AppIntentTimelineProvider {
 
     public func timeline(for configuration: SelectMultiCountersIntent, in context: Context) async -> Timeline<MultiCounterTimelineEntry> {
         let now = Date()
-        let snaps = WidgetSnapshotLoader.loadMulti(preferredIDs: configuration.selectedIDs, asOf: now)
-        let entry = MultiCounterTimelineEntry(date: now, counters: snaps)
+        let entries = WidgetSnapshotLoader.multiTimelineEntries(preferredIDs: configuration.selectedIDs, now: now)
         let nextRefresh = WidgetSnapshotLoader.nextRefreshDate(after: now)
-        return Timeline(entries: [entry], policy: .after(nextRefresh))
+        return Timeline(entries: entries, policy: .after(nextRefresh))
     }
 }

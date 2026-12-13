@@ -29,3 +29,13 @@ __pycache__/
 
 # Tools/setup-signing.py output (never committed)
 .signing/
+
+# App Store Connect / signing secrets and local build artifacts (never committed)
+*.p8
+AuthKey*.p8
+*.xcarchive
+export/
+*.xcresult
+screenshots/
+iphone-export/
+ipad-export/

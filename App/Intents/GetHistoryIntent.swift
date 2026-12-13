@@ -43,7 +43,7 @@ public struct GetHistoryIntent: AppIntent {
         let resolvedStart = startDate ?? (Calendar.current.date(byAdding: .day, value: -7, to: resolvedEnd) ?? resolvedEnd.addingTimeInterval(-7 * 86400))
 
         let matched = LedgerCalculator.entriesInDateRange(
-            entries: model.activeEntries.map(EntryValue.init),
+            entries: RunningTotalStore.fetchActiveEntries(for: model.id, in: context).map(EntryValue.init),
             startDate: resolvedStart,
             endDate: resolvedEnd
         ).map {
@@ -51,7 +51,8 @@ public struct GetHistoryIntent: AppIntent {
                 id: $0.id,
                 amount: NSDecimalNumber(decimal: $0.amount).doubleValue,
                 date: $0.timestamp,
-                note: $0.note
+                note: $0.note,
+                kind: $0.kind.rawValue
             )
         }
 

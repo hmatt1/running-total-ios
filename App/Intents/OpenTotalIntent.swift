@@ -1,5 +1,6 @@
 import AppIntents
 import Foundation
+import SwiftData
 
 public struct OpenTotalIntent: AppIntent {
     public static var title: LocalizedStringResource = "Open Total"
@@ -22,12 +23,19 @@ public struct OpenTotalIntent: AppIntent {
     }
 
     public func perform() async throws -> some IntentResult {
-        AppPreferences.pendingDeepLinkCounterID = counter.id
-        AppPreferences.lastActiveCounterID = counter.id
+        let context = ModelContext(RunningTotalStore.sharedContainer)
+        guard let model = RunningTotalStore.counter(with: counter.id, in: context) else {
+            throw RunningTotalStoreError.counterNotFound
+        }
+        guard !model.isArchived else {
+            throw RunningTotalStoreError.counterArchived
+        }
+        AppPreferences.pendingDeepLinkCounterID = model.id
+        AppPreferences.lastActiveCounterID = model.id
         await MainActor.run {
             NotificationCenter.default.post(
                 name: DeepLink.counterNavigationNotification,
-                object: counter.id
+                object: model.id
             )
         }
         return .result()

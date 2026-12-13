@@ -44,7 +44,7 @@ struct SingleCounterWidgetView: View {
     }
 
     private var primaryAmount: Decimal {
-        counter.quickPresets.first(where: { $0 > 0 }) ?? Decimal(1)
+        counter.primaryPositiveAmount
     }
 
     private var positiveAmounts: [Decimal] {
@@ -288,7 +288,7 @@ struct MultiCounterGridWidgetView: View {
         LazyVGrid(columns: columns, spacing: 8) {
             ForEach(counters.prefix(4)) { counter in
                 let accent = counter.accentColor.tint(for: colorScheme)
-                let primaryAmount = counter.quickPresets.first(where: { $0 > 0 }) ?? counter.quickPresets.first ?? Decimal(1)
+                let primaryAmount = counter.primaryPositiveAmount
 
                 if isLargeOrBigger {
                     VStack(alignment: .leading, spacing: 6) {

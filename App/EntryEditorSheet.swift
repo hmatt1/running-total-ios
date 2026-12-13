@@ -14,11 +14,24 @@ struct EntryEditorSheet: View {
     @State private var note: String
     @State private var errorMessage: String?
 
+    static func initialIsNegative(amount: Decimal, kind: LedgerEntryKind, allowNegativeTotals: Bool) -> Bool {
+        if kind == .set && !allowNegativeTotals {
+            return false
+        }
+        return amount < 0
+    }
+
     init(counter: Counter, entry: LedgerEntry) {
         self.counter = counter
         self.entry = entry
         let amt = entry.amount
-        _isNegative = State(initialValue: amt < 0)
+        _isNegative = State(
+            initialValue: Self.initialIsNegative(
+                amount: amt,
+                kind: entry.kind,
+                allowNegativeTotals: counter.allowNegativeTotals
+            )
+        )
         _magnitudeText = State(initialValue: DecimalCodec.encodeForUserInput(amt < 0 ? -amt : amt))
         _timestamp = State(initialValue: entry.timestamp)
         _note = State(initialValue: entry.note)
@@ -26,7 +39,11 @@ struct EntryEditorSheet: View {
 
     private var hasUnsavedChanges: Bool {
         let initialAmt = entry.amount
-        let initialNegative = initialAmt < 0
+        let initialNegative = Self.initialIsNegative(
+            amount: initialAmt,
+            kind: entry.kind,
+            allowNegativeTotals: counter.allowNegativeTotals
+        )
         let initialMag = DecimalCodec.encodeForUserInput(initialAmt < 0 ? -initialAmt : initialAmt)
         return isNegative != initialNegative
             || magnitudeText != initialMag
@@ -87,9 +104,17 @@ struct EntryEditorSheet: View {
 
                 Section {
                     Button(role: .destructive) {
-                        RunningTotalStore.softDeleteEntry(entry, in: modelContext)
-                        Haptics.undoAction()
-                        dismiss()
+                        do {
+                            try RunningTotalStore.trySoftDeleteEntry(entry, in: modelContext)
+                            Haptics.undoAction()
+                            dismiss()
+                        } catch RunningTotalStoreError.negativeTotalBlocked {
+                            Haptics.negativeBlocked()
+                            errorMessage = "Deleting this entry would make a period total negative."
+                        } catch {
+                            Haptics.negativeBlocked()
+                            errorMessage = "Could not delete entry."
+                        }
                     } label: {
                         Label("Delete Entry", systemImage: "trash")
                     }
@@ -117,11 +142,14 @@ struct EntryEditorSheet: View {
             errorMessage = isSetEntry ? "Enter a valid number." : "Enter a valid non-zero number."
             return
         }
-        let signed = (isNegative && unsigned != 0) ? -unsigned : unsigned
+        let effectiveNegative = (isSetEntry && !counter.allowNegativeTotals) ? false : isNegative
+        let signed = (effectiveNegative && unsigned != 0) ? -unsigned : unsigned
 
         if !counter.allowNegativeTotals {
+            let liveEntries = RunningTotalStore.fetchActiveEntries(for: counter.id, in: modelContext)
+                .map(EntryValue.init)
             if LedgerCalculator.wouldEditViolateNonNegative(
-                allEntries: counter.activeEntries.map(EntryValue.init),
+                allEntries: liveEntries,
                 editingID: entry.id,
                 newAmount: signed,
                 newTimestamp: timestamp,

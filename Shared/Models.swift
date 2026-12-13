@@ -71,6 +71,7 @@ public enum DecimalCodec {
     private static let posixLocale = Locale(identifier: "en_US_POSIX")
 
     public static func encode(_ value: Decimal) -> String {
+        guard !value.isNaN else { return "0" }
         var mutable = value
         return NSDecimalString(&mutable, posixLocale)
     }
@@ -146,29 +147,49 @@ public enum DecimalCodec {
 
         if normalized.hasPrefix("+") {
             normalized.removeFirst()
+            guard !normalized.hasPrefix("-") && !normalized.hasPrefix("+") else {
+                return nil
+            }
         }
 
         let hasDecimalSep = normalized.contains(decimalSep)
         let hasGroupingSep = !groupingSep.isEmpty && groupingSep != decimalSep && normalized.contains(groupingSep)
 
         if hasGroupingSep {
+            let unsignedPart = normalized.hasPrefix("-") ? String(normalized.dropFirst()) : normalized
+            let isWhitespaceGrouping = groupingSep.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+
+            func hasValidGrouping(_ integerPart: String) -> Bool {
+                let parts = integerPart.components(separatedBy: groupingSep)
+                return parts.count >= 2
+                    && !parts[0].isEmpty && parts[0].count <= 3 && parts[0].allSatisfy(\.isNumber)
+                    && parts.dropFirst().allSatisfy { $0.count == 3 && $0.allSatisfy(\.isNumber) }
+            }
+
             if hasDecimalSep {
-                // Both separators present: groupingSep is unambiguously grouping (e.g. "1.234,50")
+                // Both separators present: validate decimalSep appears once, groupingSep only in integer part
+                let decParts = unsignedPart.components(separatedBy: decimalSep)
+                guard decParts.count == 2, !decParts[1].contains(groupingSep) else {
+                    return nil
+                }
+                if decParts[0].contains(groupingSep) {
+                    guard isWhitespaceGrouping || hasValidGrouping(decParts[0]) else {
+                        return nil
+                    }
+                }
                 normalized = normalized.replacingOccurrences(of: groupingSep, with: "")
             } else {
                 // Only groupingSep present: only treat as grouping if it forms valid 3-digit groups
                 // (e.g. "1.234" or "1.234.567"). Otherwise (e.g. pasted "12.50" in de_DE), treat "." as decimal!
-                let unsignedPart = normalized.hasPrefix("-") ? String(normalized.dropFirst()) : normalized
-                let parts = unsignedPart.components(separatedBy: groupingSep)
-                let looksLikeGrouping = parts.count >= 2
-                    && !parts[0].isEmpty && parts[0].count <= 3
-                    && parts.dropFirst().allSatisfy { $0.count == 3 && $0.allSatisfy(\.isNumber) }
-                if looksLikeGrouping {
+                if hasValidGrouping(unsignedPart) {
                     normalized = normalized.replacingOccurrences(of: groupingSep, with: "")
                 } else if groupingSep == "." {
                     // Leave "." as decimal separator
-                } else {
+                } else if isWhitespaceGrouping {
+                    // Strip whitespace-like grouping separators (e.g. narrow no-break space in fr_FR)
                     normalized = normalized.replacingOccurrences(of: groupingSep, with: "")
+                } else {
+                    return nil
                 }
             }
         }

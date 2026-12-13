@@ -125,6 +125,24 @@ def find_app():
     return res["data"][0]["id"]
 
 
+EDITABLE_STATES = (
+    "PREPARE_FOR_SUBMISSION",
+    "DEVELOPER_REJECTED",
+    "REJECTED",
+    "WAITING_FOR_REVIEW",
+    "IN_REVIEW",
+)
+
+
+def select_editable_app_info(infos):
+    if not infos:
+        raise SystemExit("No appInfo records found in App Store Connect.")
+    for info in infos:
+        if info.get("attributes", {}).get("appStoreState") in EDITABLE_STATES:
+            return info
+    return infos[0]
+
+
 def main():
     missing = [v for v in ("ASC_KEY_ID", "ASC_PRIVATE_KEY_PATH") if v not in os.environ]
     if missing:
@@ -132,7 +150,7 @@ def main():
 
     app_id = find_app()
     infos = api("GET", f"/apps/{app_id}/appInfos").get("data", [])
-    app_info_id = infos[0]["id"]
+    app_info_id = select_editable_app_info(infos)["id"]
 
     locs = api("GET", f"/appInfos/{app_info_id}/appInfoLocalizations").get("data", [])
     existing = next((l for l in locs if l["attributes"].get("locale") == LOCALE), None)
@@ -181,6 +199,15 @@ def main():
     write("PATCH", f"/appStoreVersions/{version_id}",
           {"data": {"type": "appStoreVersions", "id": version_id, "attributes": {"copyright": COPYRIGHT}}},
           "update copyright")
+
+    try:
+        review_detail = api("GET", f"/appStoreVersions/{version_id}/appStoreReviewDetail").get("data")
+        if review_detail and review_detail.get("id"):
+            write("PATCH", f"/appStoreReviewDetails/{review_detail['id']}",
+                  {"data": {"type": "appStoreReviewDetails", "id": review_detail["id"], "attributes": {"notes": REVIEW_NOTES}}},
+                  "update review notes")
+    except SystemExit:
+        print("Skipping review notes update (no existing appStoreReviewDetail found).")
 
 
 if __name__ == "__main__":

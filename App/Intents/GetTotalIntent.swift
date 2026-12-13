@@ -35,7 +35,7 @@ public struct GetTotalIntent: AppIntent {
         }
 
         let sum = LedgerCalculator.total(
-            entries: model.activeEntries.map(EntryValue.init),
+            entries: RunningTotalStore.fetchActiveEntries(for: model.id, in: context).map(EntryValue.init),
             timeframe: timeframe.domainValue,
             cadence: model.resetCadence,
             weeklyStartDay: model.weeklyStartDay,

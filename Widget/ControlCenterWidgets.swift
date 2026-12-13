@@ -21,7 +21,7 @@ struct LogPresetControlProvider: AppIntentControlValueProvider {
 
     func currentValue(configuration: ConfigureControlPresetIntent) async throws -> LogPresetControlValue {
         let snap = WidgetSnapshotLoader.loadSingle(preferredID: configuration.counter?.id)
-        let amount = snap.quickPresets.first ?? 1
+        let amount = snap.controlCenterAmount
         let label = DecimalFormatting.formatPreset(amount, precision: snap.precision)
         return LogPresetControlValue(
             counterID: snap.id,

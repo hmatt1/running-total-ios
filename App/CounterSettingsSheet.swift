@@ -80,6 +80,9 @@ struct CounterSettingsSheet: View {
             guard let val = DecimalCodec.parseSignedUserInput(raw), val != 0 else {
                 return "Tap buttons must be non-zero numbers (e.g. +8 or -5)."
             }
+            if !allowSubtraction && val < 0 {
+                return "Enable Allow Subtraction to use negative tap buttons."
+            }
         }
         return nil
     }
@@ -105,6 +108,10 @@ struct CounterSettingsSheet: View {
                 || !targetText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 || showKeypad
                 || allowSubtraction
+                || !allowNegativeTotals
+                || decimalPrecision != .auto
+                || resetCadence != .never
+                || accentColor != .slateBlue
                 || !preset1Text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 || !preset2Text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 || !preset3Text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -182,9 +189,7 @@ struct CounterSettingsSheet: View {
                                 }
                             }
 
-                            if allowSubtraction {
-                                Toggle("Allow Negative Totals", isOn: $allowNegativeTotals)
-                            }
+                            Toggle("Allow Negative Totals", isOn: $allowNegativeTotals)
 
                             TextField("Target Value (optional, positive)", text: $targetText)
                                 .keyboardType(.decimalPad)
@@ -336,9 +341,7 @@ struct CounterSettingsSheet: View {
                 }
             }
 
-            if allowSubtraction {
-                Toggle("Allow Negative Totals", isOn: $allowNegativeTotals)
-            }
+            Toggle("Allow Negative Totals", isOn: $allowNegativeTotals)
 
             TextField("Target Value (optional, positive)", text: $targetText)
                 .keyboardType(.decimalPad)
@@ -449,7 +452,7 @@ struct CounterSettingsSheet: View {
             )
             modelContext.insert(counter)
             try? modelContext.save()
-            RunningTotalStore.reloadWidgets()
+            RunningTotalStore.reloadWidgets(countersChanged: true)
             onCreated?(counter)
             dismiss()
 
@@ -468,7 +471,7 @@ struct CounterSettingsSheet: View {
             counter.accentColor = accentColor
             counter.quickPresets = presets
             try? modelContext.save()
-            RunningTotalStore.reloadWidgets()
+            RunningTotalStore.reloadWidgets(countersChanged: true)
             dismiss()
         }
     }

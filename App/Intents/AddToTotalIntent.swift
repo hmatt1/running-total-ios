@@ -42,6 +42,9 @@ public struct AddToTotalIntent: AppIntent {
         guard let model = RunningTotalStore.counter(with: counter.id, in: context) else {
             throw RunningTotalStoreError.counterNotFound
         }
+        guard !model.isArchived else {
+            throw RunningTotalStoreError.counterArchived
+        }
 
         guard let decimalAmount = DecimalCodec.fromDouble(amount), decimalAmount != 0 else {
             throw RunningTotalStoreError.zeroAmount
@@ -54,7 +57,13 @@ public struct AddToTotalIntent: AppIntent {
             in: context
         )
 
-        let updatedTotal = LedgerCalculator.currentTotal(for: model)
+        let liveEntries = RunningTotalStore.fetchActiveEntries(for: model.id, in: context).map(EntryValue.init)
+        let updatedTotal = LedgerCalculator.currentTotal(
+            entries: liveEntries,
+            cadence: model.resetCadence,
+            weeklyStartDay: model.weeklyStartDay,
+            monthlyStartDay: model.monthlyStartDay
+        )
         let formatted = DecimalFormatting.formatTotal(
             updatedTotal,
             precision: model.decimalPrecision,

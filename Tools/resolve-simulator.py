@@ -33,10 +33,20 @@ def find_ipad_pro(devicetypes):
     )
 
 
+def _version_key(version_str):
+    parts = []
+    for seg in str(version_str).split("."):
+        try:
+            parts.append(int(seg))
+        except ValueError:
+            parts.append(0)
+    return tuple(parts)
+
+
 def find_latest_ios_runtime(runtimes):
     return newest(
         [r for r in runtimes if r["name"].startswith("iOS") and r.get("isAvailable", True)],
-        key=lambda r: r["version"],
+        key=lambda r: _version_key(r.get("version", "")),
     )
 
 

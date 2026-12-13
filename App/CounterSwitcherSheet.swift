@@ -6,6 +6,7 @@ struct CounterSwitcherSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
 
     @Query(
         filter: #Predicate<Counter> { !$0.isArchived },
@@ -24,10 +25,16 @@ struct CounterSwitcherSheet: View {
     @State private var isShowingNewCounter = false
     @State private var isShowingAppSettings = false
     @State private var counterPendingDelete: Counter?
+    @State private var isConfirmingDelete = false
     @State private var undoToast: UndoToastState?
     @State private var undoDismissTask: Task<Void, Never>?
+    @State private var refreshToken: Int = 0
 
     var body: some View {
+        let _ = refreshToken
+        let entriesByCounter = RunningTotalStore.fetchAllActiveEntriesGroupedByCounter(in: modelContext)
+            .mapValues { $0.map(EntryValue.init) }
+
         NavigationStack {
             List {
                 Section {
@@ -37,12 +44,13 @@ struct CounterSwitcherSheet: View {
                             AppPreferences.lastActiveCounterID = counter.id
                             dismiss()
                         } label: {
-                            counterRow(counter)
+                            counterRow(counter, entries: entriesByCounter[counter.id] ?? [])
                         }
                         .foregroundStyle(.primary)
                         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                             Button(role: .destructive) {
                                 counterPendingDelete = counter
+                                isConfirmingDelete = true
                             } label: {
                                 Label("Delete", systemImage: "trash")
                             }
@@ -68,13 +76,14 @@ struct CounterSwitcherSheet: View {
                                     Text(counter.name)
                                         .foregroundStyle(.secondary)
                                     Spacer()
-                                    Text(formattedTotal(for: counter))
+                                    Text(formattedTotal(for: counter, entries: entriesByCounter[counter.id] ?? []))
                                         .font(.system(.subheadline, design: .monospaced))
                                         .foregroundStyle(.secondary)
                                 }
                                 .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                                     Button(role: .destructive) {
                                         counterPendingDelete = counter
+                                        isConfirmingDelete = true
                                     } label: {
                                         Label("Delete", systemImage: "trash")
                                     }
@@ -137,6 +146,14 @@ struct CounterSwitcherSheet: View {
             .onDisappear {
                 undoDismissTask?.cancel()
             }
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .active {
+                    refreshToken &+= 1
+                }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in
+                refreshToken &+= 1
+            }
             .sheet(isPresented: $isShowingNewCounter) {
                 CounterSettingsSheet(mode: .create) { created in
                     selectedCounterID = created.id
@@ -149,27 +166,23 @@ struct CounterSwitcherSheet: View {
             }
             .alert(
                 "Delete \"\(counterPendingDelete?.name ?? "Counter")\"?",
-                isPresented: Binding(
-                    get: { counterPendingDelete != nil },
-                    set: { if !$0 { counterPendingDelete = nil } }
-                )
-            ) {
+                isPresented: $isConfirmingDelete,
+                presenting: counterPendingDelete
+            ) { target in
                 Button("Delete Permanently", role: .destructive) {
-                    if let target = counterPendingDelete {
-                        RunningTotalStore.deleteCounter(target, in: modelContext)
-                    }
+                    RunningTotalStore.deleteCounter(target, in: modelContext)
                     counterPendingDelete = nil
                 }
                 Button("Cancel", role: .cancel) {
                     counterPendingDelete = nil
                 }
-            } message: {
+            } message: { _ in
                 Text("This permanently deletes the counter and all of its logged entries.")
             }
         }
     }
 
-    private func counterRow(_ counter: Counter) -> some View {
+    private func counterRow(_ counter: Counter, entries: [EntryValue]) -> some View {
         HStack(spacing: 12) {
             Circle()
                 .fill(counter.accentColor.tint(for: colorScheme))
@@ -187,7 +200,7 @@ struct CounterSwitcherSheet: View {
 
             Spacer()
 
-            Text(formattedTotal(for: counter))
+            Text(formattedTotal(for: counter, entries: entries))
                 .font(.system(.body, design: .monospaced).weight(.medium))
                 .foregroundStyle(.primary)
 
@@ -199,9 +212,7 @@ struct CounterSwitcherSheet: View {
         }
     }
 
-    private func formattedTotal(for counter: Counter) -> String {
-        let entries = RunningTotalStore.fetchActiveEntries(for: counter.id, in: modelContext)
-            .map(EntryValue.init)
+    private func formattedTotal(for counter: Counter, entries: [EntryValue]) -> String {
         let total = LedgerCalculator.currentTotal(
             entries: entries,
             cadence: counter.resetCadence,
@@ -223,7 +234,7 @@ struct CounterSwitcherSheet: View {
             counter.sortOrder = idx
         }
         try? modelContext.save()
-        RunningTotalStore.reloadWidgets()
+        RunningTotalStore.reloadWidgets(countersChanged: true)
     }
 
     private func archiveCounter(_ counter: Counter) {
