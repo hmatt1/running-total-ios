@@ -1,0 +1,42 @@
+name: Upload App Store Screenshots
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "GitHub release tag containing screenshots.zip (e.g. screenshots-run-3)"
+        required: true
+        type: string
+
+jobs:
+  upload-screenshots:
+    name: Upload Screenshots to App Store Connect
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: pip install -r Tools/requirements.txt
+
+      - name: Download screenshots from release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          gh release download "$RELEASE_TAG" -p "screenshots.zip" -D /tmp/screenshots
+          unzip -q /tmp/screenshots/screenshots.zip -d /tmp/screenshots/extracted
+
+      - name: Upload screenshots to App Store Connect
+        env:
+          ASC_ISSUER_ID: ${{ secrets.APPSTORE_ISSUER_ID }}
+          ASC_KEY_ID: ${{ secrets.ADMIN_APPSTORE_KEY_ID }}
+          ASC_PRIVATE_KEY_PATH: ./AuthKey.p8
+          P8_KEY: ${{ secrets.ADMIN_APPSTORE_P8_KEY }}
+        run: |
+          trap 'rm -f ./AuthKey.p8' EXIT
+          echo "$P8_KEY" > ./AuthKey.p8
+          python3 Tools/upload-screenshots.py /tmp/screenshots/extracted --apply
